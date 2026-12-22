@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#16a34a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="description" content="학교 디벗·저사양 기기 60fps 웹 기반 로우폴리 3D 11v11 축구 게임" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <title>3D Soccer League 11v11 — 디벗 초경량 축구</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D WebGL Viewport -->
+      <div id="canvas-container"></div>
+
+      <!-- Classroom Silent Mode / Event Visual Border Flash -->
+      <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
+
+      <!-- Broadcast In-Match HUD -->
+      <div id="hud-layer" class="hud-layer hidden">
+        <!-- Top Scoreboard -->
+        <div class="hud-top">
+          <div class="scoreboard">
+            <div class="sb-team sb-home">
+              <span class="sb-color" id="sb-home-color"></span>
+              <div class="sb-team-meta">
+                <div class="sb-name-row">
+                  <span id="sb-home-name" class="sb-name">ARS</span>
+                  <span id="sb-home-synergy" class="synergy-pill hidden" title="팀 시너지 +2%">⚡</span>
+                </div>
+                <div id="sb-home-cards" class="sb-cards"></div>
+              </div>
+              <span id="sb-home-score" class="sb-score">0</span>
+            </div>
+
+            <div class="sb-center">
+              <div class="sb-time-row">
+                <span id="sb-half" class="sb-half">1H</span>
+                <span id="sb-clock" class="sb-clock">00:00</span>
+                <span id="sb-added" class="sb-added hidden">+2'</span>
+              </div>
+              <div id="sb-status" class="sb-status">KICKOFF</div>
+            </div>
+
+            <div class="sb-team sb-away">
+              <span id="sb-away-score" class="sb-score">0</span>
+              <div class="sb-team-meta sb-right">
+                <div class="sb-name-row">
+                  <span id="sb-away-synergy" class="synergy-pill hidden" title="팀 시너지 +2%">⚡</span>
+                  <span id="sb-away-name" class="sb-name">WB26</span>
+                </div>
+                <div id="sb-away-cards" class="sb-cards"></div>
+              </div>
+              <span class="sb-color" id="sb-away-color"></span>
+            </div>
+          </div>
+
+          <!-- Top-right quick utility bar -->
+          <div class="hud-utils">
+            <span id="hud-fps" class="util-badge">60 FPS</span>
+            <span id="hud-net" class="util-badge hidden">OFFLINE</span>
+            <button id="btn-audio-cycle" class="util-btn" title="사운드 모드 (일반/저볼륨/교실무음)">🔊</button>
+            <button id="btn-touch-toggle" class="util-btn" title="디벗 터치 패드 ON/OFF">📱</button>
+            <button id="btn-open-sub" class="util-btn" title="선수 교체">🔄 교체</button>
+            <button id="btn-pause" class="util-btn" title="일시정지">⏸</button>
+          </div>
+        </div>
+
+        <!-- Challenge objective banner -->
+        <div id="hud-challenge-bar" class="challenge-bar hidden"></div>
+
+        <!-- Visual Notification / Classroom Flash Banner -->
+        <div id="hud-alert" class="hud-alert hidden">
+          <span id="hud-alert-icon" class="alert-icon">⚽</span>
+          <div class="alert-text-wrap">
+            <div id="hud-alert-title" class="alert-title">GOAL!</div>
+            <div id="hud-alert-sub" class="alert-sub"></div>
+          </div>
+        </div>
+
+        <!-- Tactical Tip / Kickoff Hint / IFK Rule Hint -->
+        <div id="hud-hint" class="hud-hint hidden"></div>
+
+        <!-- Corner Kick One-Click Selector -->
+        <div id="corner-bar" class="setpiece-bar hidden">
+          <div class="setpiece-title">🚩 코너킥 원클릭 선택</div>
+          <div class="setpiece-btns">
+            <button class="sp-btn" data-corner="near">1. 니어포스트</button>
+            <button class="sp-btn" data-corner="far">2. 파포스트</button>
+            <button class="sp-btn" data-corner="short">3. 짧은 패스</button>
+          </div>
+        </div>
+
+        <!-- Free Kick Wall Mind-Game Toggle -->
+        <div id="wall-bar" class="setpiece-bar hidden">
+          <div class="setpiece-title" id="wall-bar-title">🧱 수비벽 심리전 (24.0m)</div>
+          <div class="setpiece-btns">
+            <button class="sp-btn active" data-wall="stand">🧍 서기</button>
+            <button class="sp-btn" data-wall="jump">⬆️ 점프</button>
+            <button class="sp-btn" data-wall="crouch">⬇️ 웅크리기</button>
+          </div>
+        </div>
+
+        <!-- VAR / -2s Replay Overlay -->
+        <div id="replay-overlay" class="replay-overlay hidden">
+          <div class="replay-top-badge">
+            <span class="rec-dot"></span>
+            <span id="replay-label">VAR / -2초 리플레이</span>
+          </div>
+          <div class="replay-bottom-bar">
+            <div>
+              <div id="replay-title" class="replay-title"></div>
+              <div id="replay-sub" class="replay-sub"></div>
+            </div>
+            <button id="btn-skip-replay" class="btn btn-sm btn-ghost">스킵 (Space)</button>
+          </div>
+        </div>
+
+        <!-- Celebration Skip Bar -->
+        <div id="celebration-bar" class="celebration-bar hidden">
+          <span id="celebration-text">🎉 세레머니!</span>
+          <button id="btn-skip-celeb" class="btn btn-sm btn-ghost">스킵</button>
+        </div>
+
+        <!-- Bottom Player Info, Stamina & Power Gauge -->
+        <div class="hud-bottom-center">
+          <div class="player-card-hud">
+            <div class="pch-top">
+              <span id="pch-num" class="pch-num">10</span>
+              <span id="pch-name" class="pch-name">PLAYER</span>
+              <span id="pch-role" class="pch-role">FW</span>
+              <span id="pch-overpace" class="overpace-tag hidden">⚠ 오버페이스</span>
+              <span id="pch-trap" class="trap-tag hidden">⬆ 오프사이드 트랩!</span>
+            </div>
+            <div class="pch-bars">
+              <div class="bar-track" title="체력">
+                <div id="pch-stamina-fill" class="bar-fill stamina-fill" style="width:100%"></div>
+              </div>
+              <div class="bar-track power-track" title="슛/패스 게이지">
+                <div id="pch-power-fill" class="bar-fill power-fill" style="width:0%"></div>
+              </div>
+            </div>
+            <div class="pch-keys-mini" id="pch-keys-hint">
+              이동: 방향키 · <b>D</b>슛 · <b>S</b>패스 · <b>A</b>크로스 · <b>W</b>스루 · <b>Q</b>침투 · <b>E</b>달리기 · <b>Space</b>태클 · <b>Shift</b>트랩
+            </div>
+          </div>
+        </div>
+
+        <!-- Divet Touch / Dual Mode On-Screen Controls -->
+        <div id="touch-controls" class="touch-controls hidden">
+          <div id="touch-stick-zone" class="touch-stick-zone">
+            <div class="stick-base">
+              <div id="stick-knob" class="stick-knob"></div>
+            </div>
+          </div>
+          <div class="touch-buttons">
+            <div class="tb-row">
+              <button class="tb-btn tb-sm" data-key="runTrigger"><b>Q</b><span>침투</span></button>
+              <button class="tb-btn tb-sm" data-key="through"><b>W</b><span>스루</span></button>
+              <button class="tb-btn tb-sm" data-key="sprint"><b>E</b><span>달리기</span></button>
+              <button class="tb-btn tb-sm tb-warn" data-key="offsideTrap"><b>Shift</b><span>트랩</span></button>
+            </div>
+            <div class="tb-row">
+              <button class="tb-btn tb-md" data-key="lob"><b>A</b><span>크로스</span></button>
+              <button class="tb-btn tb-lg tb-pass" data-key="pass"><b>S</b><span>패스</span></button>
+              <button class="tb-btn tb-lg tb-shoot" data-key="shoot"><b>D</b><span>슛</span></button>
+              <button class="tb-btn tb-md tb-tackle" data-key="tackle"><b>Spc</b><span>태클</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Layer (Menu, Lineup, Challenges, Sub, Halftime, Summary, Stats, Multiplayer, Pause) -->
+      <div id="modal-root" class="modal-root"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+

@@ -1,0 +1,78 @@
+import './style.css';
+import { SoundEngine } from './audio/SoundEngine';
+import { MatchEngine } from './engine/MatchEngine';
+import { InputManager } from './input/InputManager';
+import { NetworkManager } from './net/NetworkManager';
+import { SceneRenderer } from './render/SceneRenderer';
+import { UIManager } from './ui/UIManager';
+import type { MatchSettings } from './types/game';
+
+function registerPWA(): void {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Ignore in unsupported contexts
+      });
+    });
+  }
+}
+
+function bootstrap(): void {
+  registerPWA();
+
+  const container = document.getElementById('canvas-container');
+  if (!container) return;
+
+  const defaultSettings: MatchSettings = {
+    halfDurationSec: 90, // 쉬는시간 5분 컷 기본값 (전·후반 각 1.5분)
+    weather: 'day',
+    audioMode: 'normal',
+    refereeStrictness: 'normal',
+    backpassFreq: 'very_low',
+    qualityMode: 'auto',
+    controlScheme: 'fifa_arrows',
+    touchControlsEnabled: false,
+    aiDifficulty: 'normal'
+  };
+
+  let ui!: UIManager;
+
+  const renderer = new SceneRenderer(container, (lodActive) => {
+    if (lodActive && ui) {
+      ui.showVisualAlert({
+        id: Date.now(),
+        icon: '⚡',
+        text: '저사양 자동 LOD 활성화',
+        subtext: '30fps 미만 감지 → 관중석 정적 블로킹 모드로 전환되었습니다',
+        color: 'cyan',
+        durationMs: 2200
+      });
+    }
+  });
+  renderer.setWeather(defaultSettings.weather);
+  renderer.setQualityMode(defaultSettings.qualityMode);
+
+  const input = new InputManager();
+  input.setScheme(defaultSettings.controlScheme);
+
+  const sound = new SoundEngine();
+  sound.setMode(defaultSettings.audioMode);
+
+  const net = new NetworkManager();
+
+  const engine = new MatchEngine(renderer, input, sound, net, defaultSettings, {
+    onHudUpdate: () => ui.syncHud(),
+    onAlert: (alert) => ui.showVisualAlert(alert),
+    onHint: (text) => ui.showHint(text),
+    onPhaseChange: (phase) => ui.onPhaseChange(phase),
+    onHalftime: (stats) => ui.showHalftimeModal(stats),
+    onMatchEnd: (stats, cleared) => ui.showSummaryModal(stats, cleared)
+  });
+
+  ui = new UIManager(engine);
+  ui.showMainMenu();
+  engine.startLoop();
+}
+
+bootstrap();
+

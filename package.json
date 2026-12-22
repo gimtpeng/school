@@ -1,0 +1,23 @@
+{
+  "name": "school-soccer-3d-11v11",
+  "version": "1.18.0",
+  "private": true,
+  "description": "웹 기반 초경량 로우폴리 3D 11v11 축구 게임 (PWA / 디벗 60fps / WSS 443)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "server": "node server/ws-server.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
+

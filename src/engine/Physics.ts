@@ -1,0 +1,323 @@
+import {
+  BALL_AIR_DRAG,
+  BALL_BOUNCE,
+  BALL_GROUND_FRICTION,
+  BALL_RADIUS,
+  BALL_RAIN_FRICTION,
+  GOAL_DEPTH,
+  GOAL_HALF_WIDTH,
+  GOAL_HEIGHT,
+  GRAVITY,
+  HALF_LENGTH,
+  HALF_WIDTH,
+  HAND_SPHERE_RADIUS,
+  PENALTY_AREA_HALF_W,
+  PENALTY_AREA_LENGTH,
+  POST_RADIUS
+} from './Constants';
+import type {
+  BallSim,
+  PlayerSim,
+  RefereeStrictness,
+  TeamSide,
+  Vec3,
+  WeatherPreset
+} from '../types/game';
+
+export interface BallStepResult {
+  scoredBy: TeamSide | null;
+  woodworkHitBy: TeamSide | null;
+  outOfBounds: {
+    kind: 'touchline' | 'goalline';
+    x: number;
+    z: number;
+    side: TeamSide; // which end for goalline
+  } | null;
+}
+
+export interface HandballHit {
+  player: PlayerSim;
+  pos: Vec3;
+  inPenaltyBox: boolean;
+  isDogso: boolean;
+}
+
+export function createInitialBall(): BallSim {
+  return {
+    x: 0,
+    y: BALL_RADIUS,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    spinX: 0,
+    spinY: 0,
+    spinZ: 0,
+    ownerId: null,
+    lastTouchTeam: null,
+    lastTouchPlayerId: null,
+    lastTouchTime: -10,
+    lastKickPos: { x: 0, y: BALL_RADIUS, z: 0 },
+    lastKickIntentionalPass: false,
+    lastKickWasQA: false,
+    lastKickWasDeadball: false,
+    touchesSinceRestart: 0,
+    woodworkHitCooldown: 0,
+    secondBallBoostTimer: 0
+  };
+}
+
+export function stepBallPhysics(
+  ball: BallSim,
+  dt: number,
+  weather: WeatherPreset,
+  allowOutOfBounds: boolean
+): BallStepResult {
+  const result: BallStepResult = {
+    scoredBy: null,
+    woodworkHitBy: null,
+    outOfBounds: null
+  };
+
+  if (ball.woodworkHitCooldown > 0) ball.woodworkHitCooldown = Math.max(0, ball.woodworkHitCooldown - dt);
+  if (ball.secondBallBoostTimer > 0) ball.secondBallBoostTimer = Math.max(0, ball.secondBallBoostTimer - dt);
+
+  // Owned ball stays glued cleanly at dribbler's feet (positioned by MatchEngine)
+  if (ball.ownerId !== null) {
+    return result;
+  }
+
+  // Gravity & Magnus curve spin (for dead-ball free kicks & curling shots)
+  ball.vy -= GRAVITY * dt;
+  if (Math.abs(ball.spinY) > 0.01) {
+    const speedXZ = Math.hypot(ball.vx, ball.vz);
+    if (speedXZ > 1.0) {
+      const nx = -ball.vz / speedXZ;
+      const nz = ball.vx / speedXZ;
+      ball.vx += nx * ball.spinY * dt * 4.2;
+      ball.vz += nz * ball.spinY * dt * 4.2;
+    }
+    ball.spinY *= 0.985;
+  }
+
+  // Integrate position (keep previous X for swept woodwork collision!)
+  const prevX = ball.x;
+  ball.x += ball.vx * dt;
+  ball.y += ball.vy * dt;
+  ball.z += ball.vz * dt;
+
+  // Ground bounce & friction (Rain increases rolling resistance!)
+  if (ball.y <= BALL_RADIUS) {
+    ball.y = BALL_RADIUS;
+    if (ball.vy < -1.3) {
+      ball.vy = -ball.vy * BALL_BOUNCE;
+    } else {
+      ball.vy = 0;
+    }
+    const friction = weather === 'rain' ? BALL_RAIN_FRICTION : BALL_GROUND_FRICTION;
+    ball.vx *= friction;
+    ball.vz *= friction;
+  } else {
+    ball.vx *= BALL_AIR_DRAG;
+    ball.vz *= BALL_AIR_DRAG;
+  }
+
+  // Woodwork (Goal Posts & Crossbar) swept-safe collision
+  if (ball.woodworkHitCooldown <= 0) {
+    for (const sign of [-1, 1]) {
+      const gx = sign * HALF_LENGTH;
+      const crossedPlane = (prevX - gx) * (ball.x - gx) <= 0;
+      if (!crossedPlane && Math.abs(ball.x - gx) > 1.2) continue;
+
+      const hitDist = BALL_RADIUS + POST_RADIUS + 0.06;
+      const incomingSide = prevX < gx ? -1 : 1;
+
+      // Left & Right vertical posts
+      for (const pz of [-GOAL_HALF_WIDTH, GOAL_HALF_WIDTH]) {
+        if (ball.y <= GOAL_HEIGHT + BALL_RADIUS) {
+          const dx = ball.x - gx;
+          const dz = ball.z - pz;
+          const d = Math.hypot(dx, dz);
+          const sweptHit = crossedPlane && Math.abs(ball.z - pz) < hitDist;
+          if (d < hitDist || sweptHit) {
+            const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
+            const nz = sweptHit ? Math.sign(ball.z - pz || 1) * 0.35 : (d > 0.0001 ? dz / d : 0);
+            const nLen = Math.hypot(nx, nz) || 1;
+            const unx = nx / nLen;
+            const unz = nz / nLen;
+            ball.x = gx + unx * hitDist;
+            ball.z = pz + unz * hitDist;
+            const dot = ball.vx * unx + ball.vz * unz;
+            if (dot < 0 || sweptHit) {
+              const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
+              ball.vx = (ball.vx - 2 * effDot * unx) * 0.72;
+              ball.vz = (ball.vz - 2 * effDot * unz) * 0.72;
+              ball.vy = Math.max(ball.vy, 2.2);
+              ball.woodworkHitCooldown = 0.35;
+              ball.secondBallBoostTimer = 2.6;
+              result.woodworkHitBy = sign === 1 ? 'home' : 'away';
+            }
+          }
+        }
+      }
+
+      // Horizontal crossbar
+      if (Math.abs(ball.z) <= GOAL_HALF_WIDTH + BALL_RADIUS) {
+        const dx = ball.x - gx;
+        const dy = ball.y - GOAL_HEIGHT;
+        const d = Math.hypot(dx, dy);
+        const sweptHit = crossedPlane && Math.abs(dy) < hitDist;
+        if (d < hitDist || sweptHit) {
+          const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
+          const ny = sweptHit ? (dy >= 0 ? 0.45 : -0.35) : (d > 0.0001 ? dy / d : 0.4);
+          const nLen = Math.hypot(nx, ny) || 1;
+          const unx = nx / nLen;
+          const uny = ny / nLen;
+          ball.x = gx + unx * hitDist;
+          ball.y = GOAL_HEIGHT + uny * hitDist;
+          const dot = ball.vx * unx + ball.vy * uny;
+          if (dot < 0 || sweptHit) {
+            const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
+            ball.vx = (ball.vx - 2 * effDot * unx) * 0.74;
+            ball.vy = (ball.vy - 2 * effDot * uny) * 0.74;
+            ball.woodworkHitCooldown = 0.35;
+            ball.secondBallBoostTimer = 2.6;
+            result.woodworkHitBy = sign === 1 ? 'home' : 'away';
+          }
+        }
+      }
+    }
+  }
+
+  // Goal line detection
+  const inGoalMouthZ = Math.abs(ball.z) < GOAL_HALF_WIDTH - BALL_RADIUS * 0.35;
+  const underCrossbar = ball.y < GOAL_HEIGHT - BALL_RADIUS * 0.2;
+
+  if (ball.x > HALF_LENGTH + BALL_RADIUS * 0.6 && inGoalMouthZ && underCrossbar) {
+    result.scoredBy = 'home'; // Home attacks +X
+    // Clamp inside net
+    ball.x = Math.min(ball.x, HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS);
+    ball.vx *= 0.35;
+    ball.vz *= 0.35;
+    return result;
+  }
+  if (ball.x < -(HALF_LENGTH + BALL_RADIUS * 0.6) && inGoalMouthZ && underCrossbar) {
+    result.scoredBy = 'away'; // Away attacks -X
+    ball.x = Math.max(ball.x, -(HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS));
+    ball.vx *= 0.35;
+    ball.vz *= 0.35;
+    return result;
+  }
+
+  // Out-of-bounds checks
+  if (allowOutOfBounds) {
+    if (Math.abs(ball.z) > HALF_WIDTH + BALL_RADIUS * 1.4) {
+      result.outOfBounds = {
+        kind: 'touchline',
+        x: Math.max(-HALF_LENGTH + 1, Math.min(HALF_LENGTH - 1, ball.x)),
+        z: Math.sign(ball.z) * HALF_WIDTH,
+        side: ball.x >= 0 ? 'away' : 'home'
+      };
+      return result;
+    }
+    if (Math.abs(ball.x) > HALF_LENGTH + BALL_RADIUS * 1.4) {
+      result.outOfBounds = {
+        kind: 'goalline',
+        x: Math.sign(ball.x) * HALF_LENGTH,
+        z: ball.z,
+        side: ball.x > 0 ? 'away' : 'home' // defending end
+      };
+      return result;
+    }
+  } else {
+    // Keep inside stadium bounds during celebrations/free play
+    ball.x = Math.max(-(HALF_LENGTH + GOAL_DEPTH), Math.min(HALF_LENGTH + GOAL_DEPTH, ball.x));
+    ball.z = Math.max(-(HALF_WIDTH + 3), Math.min(HALF_WIDTH + 3, ball.z));
+  }
+
+  return result;
+}
+
+/**
+ * Checks field players' separated 3D left/right arm & hand spheres against an airborne ball.
+ * Handles natural tucked-arm exceptions, close-range reflex contact exceptions,
+ * penalty-box PK vs outside DFK, and DOGSO card detection.
+ */
+export function checkHandballCollision(
+  ball: BallSim,
+  players: PlayerSim[],
+  elapsed: number,
+  strictness: RefereeStrictness
+): HandballHit | null {
+  if (ball.ownerId !== null) return null;
+  if (ball.y < 0.42 || ball.y > 2.3) return null;
+  const ballSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
+  if (ballSpeed < 4.5) return null;
+
+  // Arm extension threshold depends on referee strictness option
+  const minUnnaturalArm = strictness === 'lenient' ? 0.52 : strictness === 'strict' ? 0.16 : 0.30;
+  const reflexDist = strictness === 'lenient' ? 3.2 : strictness === 'strict' ? 1.2 : 2.2;
+  const reflexTime = strictness === 'lenient' ? 0.24 : strictness === 'strict' ? 0.10 : 0.17;
+
+  const distFromKick = Math.hypot(
+    ball.x - ball.lastKickPos.x,
+    ball.z - ball.lastKickPos.z
+  );
+  const timeSinceKick = elapsed - ball.lastTouchTime;
+
+  for (const p of players) {
+    if (p.sentOff || p.data.role === 'GK') continue;
+    // Ignore kicking player right after kicking
+    if (p.id === ball.lastTouchPlayerId && timeSinceKick < 0.25) continue;
+
+    // Check both separated hand spheres!
+    const hands = [p.leftHandWorld, p.rightHandWorld];
+    for (const h of hands) {
+      const dist = Math.hypot(ball.x - h.x, ball.y - h.y, ball.z - h.z);
+      if (dist > BALL_RADIUS + HAND_SPHERE_RADIUS) continue;
+
+      // Determine if ball was heading toward this player's own goal (DOGSO check)
+      const ownGoalX = p.team === 'home' ? -HALF_LENGTH : HALF_LENGTH;
+      const movingTowardOwnGoal = (ownGoalX - ball.x) * ball.vx > 0;
+      const inOwnPenaltyBox =
+        Math.abs(p.x - ownGoalX) <= PENALTY_AREA_LENGTH &&
+        Math.abs(p.z) <= PENALTY_AREA_HALF_W;
+
+      const isGoalDirectThreat =
+        movingTowardOwnGoal &&
+        inOwnPenaltyBox &&
+        Math.abs(ball.z) < GOAL_HALF_WIDTH + 1.8 &&
+        ballSpeed > 11;
+
+      // Exception 1: natural arm tucked close to body (unless direct goal-line block)
+      if (p.armRaise < minUnnaturalArm && !isGoalDirectThreat) {
+        return null;
+      }
+
+      // Exception 2: close-range reflex shot (unless strict AND direct goal threat)
+      if (distFromKick < reflexDist && timeSinceKick < reflexTime && !isGoalDirectThreat) {
+        return null;
+      }
+
+      // Deflect ball off hand physically
+      ball.vx = -ball.vx * 0.35 + (Math.random() - 0.5) * 2;
+      ball.vz = -ball.vz * 0.35 + (Math.random() - 0.5) * 2;
+      ball.vy = Math.max(1.5, ball.vy * 0.4);
+
+      return {
+        player: p,
+        pos: { x: h.x, y: h.y, z: h.z },
+        inPenaltyBox: inOwnPenaltyBox,
+        isDogso: isGoalDirectThreat
+      };
+    }
+  }
+
+  return null;
+}
+
+export function isInsidePenaltyBox(x: number, z: number, defendingSide: TeamSide): boolean {
+  const gx = defendingSide === 'home' ? -HALF_LENGTH : HALF_LENGTH;
+  return Math.abs(x - gx) <= PENALTY_AREA_LENGTH && Math.abs(z) <= PENALTY_AREA_HALF_W;
+}
+

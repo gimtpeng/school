@@ -1,0 +1,19 @@
+{
+  "name": "3D Soccer League 11v11 — 디벗 초경량 축구",
+  "short_name": "3D Soccer 11v11",
+  "description": "학교 디벗·저사양 기기에서 60fps로 즐기는 웹 기반 로우폴리 3D 11v11 축구 게임",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0c1622",
+  "theme_color": "#16a34a",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+
