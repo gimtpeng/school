@@ -135,6 +135,12 @@ export class MatchEngine {
   private alertSeq = 1;
   private hudThrottle = 0;
   private kickLockout = new Map<string, number>();
+  private lastAimZ: Record<TeamSide, { z: number; time: number }> = {
+    home: { z: 0, time: -10 },
+    away: { z: 0, time: -10 }
+  };
+  private prevBallX = 0;
+  private prevBallZ = 0;
 
   constructor(
     renderer: SceneRenderer,
@@ -450,6 +456,7 @@ export class MatchEngine {
       p.celebrationPose = null;
       p.wallJumpY = 0;
       p.wallCrouch = false;
+      p.y = 0;
       p.diveTimer = 0;
       p.tackleTimer = 0;
       p.vx = 0;
@@ -1072,15 +1079,47 @@ export class MatchEngine {
       }
     }
 
+    // Remember recent lateral aim (0.22s grace) so letting go of Up/Down just before releasing D still shoots corner!
+    if (homeInput && Math.abs(homeInput.moveZ) > 0.12) {
+      this.lastAimZ.home = { z: homeInput.moveZ, time: this.elapsed };
+    }
+    if (awayInput && Math.abs(awayInput.moveZ) > 0.12) {
+      this.lastAimZ.away = { z: awayInput.moveZ, time: this.elapsed };
+    }
+
     // Auto-select best controlled player for human sides
     this.updateActiveSelection('home', homeInput);
     if (awayInput) this.updateActiveSelection('away', awayInput);
+
+    // Track previous ball coords for swept GK dive collision on 55m/s thunderbolts!
+    this.prevBallX = this.ball.x;
+    this.prevBallZ = this.ball.z;
 
     // Step all 22 Players (Human + AI + Goalkeepers)
     this.stepPlayers(dt, homeInput, awayInput);
 
     // Step Ball Physics (Woodwork, Goals, Out of Bounds)
     const phys = stepBallPhysics(this.ball, dt, this.getEffectiveWeather(), true);
+
+    // Re-check GK swept fingertip collision after ball moves fast this tick!
+    if (this.phase === 'playing' && this.ball.ownerId === null && !phys.scoredBy) {
+      for (const gk of this.players) {
+        if (gk.data.role !== 'GK' || gk.sentOff) continue;
+        const gkRes = this.ai.updateGoalkeeper(
+          gk,
+          this.ball,
+          0,
+          this.elapsed,
+          this.phase,
+          this.prevBallX,
+          this.prevBallZ
+        );
+        if (gkRes.saved) {
+          this.handleGkSave(gk, gkRes.isRayaDecisiveSave, gkRes.caughtCleanly);
+          if (this.phase !== 'playing') return;
+        }
+      }
+    }
 
     // Woodwork (Post/Crossbar) clang + Second-Ball AI reaction!
     if (phys.woodworkHitBy) {
@@ -1373,7 +1412,7 @@ export class MatchEngine {
     const dx = goalX - this.ball.x;
     const dz = targetZ - this.ball.z;
     const distXZ = Math.max(4, Math.hypot(dx, dz));
-    const speedXZ = 30 + power * 15.5;
+    const speedXZ = 38.0 + power * 16.0;
     const flightTime = distXZ / speedXZ;
     const vy = Math.max(0.4, (targetY - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
 
@@ -1406,7 +1445,7 @@ export class MatchEngine {
     const dist = Math.max(4, Math.hypot(dx, dz));
 
     const lowDriven = power < 0.42;
-    const speed = lowDriven ? 30.5 : 29.0 + power * 14.5;
+    const speed = lowDriven ? 37.0 : 36.0 + power * 16.0;
     const flightTime = dist / speed;
     const wallClearHeight = lowDriven ? 0.4 : Math.max(this.setPieceAimY, 1.35 + (dist / 26) * 0.65);
     const vy = lowDriven
@@ -1530,9 +1569,17 @@ export class MatchEngine {
       if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
       if (p.manualRunTimer > 0) p.manualRunTimer = Math.max(0, p.manualRunTimer - dt);
 
-      // Goalkeepers use dedicated GK / David Raya 10ms overclock logic!
+      // Goalkeepers use dedicated GK / David Raya 10ms overclock + full-stretch diving!
       if (p.data.role === 'GK') {
-        const gkRes = this.ai.updateGoalkeeper(p, this.ball, dt, this.elapsed, this.phase);
+        const gkRes = this.ai.updateGoalkeeper(
+          p,
+          this.ball,
+          dt,
+          this.elapsed,
+          this.phase,
+          this.prevBallX,
+          this.prevBallZ
+        );
         if (gkRes.saved) {
           this.handleGkSave(p, gkRes.isRayaDecisiveSave, gkRes.caughtCleanly);
           if (this.phase !== 'playing') return;
@@ -1846,28 +1893,60 @@ export class MatchEngine {
   private performShot(kicker: PlayerSim, aimX: number, aimZ: number, power: number): void {
     const dir = kicker.team === 'home' ? 1 : -1;
     const goalX = dir * HALF_LENGTH;
-    const aimCornerZ = Math.max(
-      -GOAL_HALF_WIDTH + 0.35,
-      Math.min(GOAL_HALF_WIDTH - 0.35, aimZ * (GOAL_HALF_WIDTH + 0.6))
-    );
+
+    // Corner-seeking aiming:
+    // 1) If holding Up/Down (or pressed within last 0.22s), fire sharply into that exact corner!
+    // 2) If running straight without Up/Down, smartly place into the OPEN corner opposite the GK!
+    let effectiveAimZ = aimZ;
+    if (Math.abs(effectiveAimZ) <= 0.12) {
+      const recent = this.lastAimZ[kicker.team];
+      if (this.elapsed - recent.time <= 0.22 && Math.abs(recent.z) > 0.12) {
+        effectiveAimZ = recent.z;
+      }
+    }
+
+    const oppGk = this.players.find((p) => p.team !== kicker.team && p.slotIndex === 0);
+    let aimCornerZ: number;
+    if (Math.abs(effectiveAimZ) > 0.12) {
+      // Explicit Up/Down corner aim -> sharp inside-the-post placement!
+      const strength = Math.min(1, Math.abs(effectiveAimZ) * 1.35);
+      aimCornerZ = Math.sign(effectiveAimZ) * (GOAL_HALF_WIDTH - 0.26) * Math.max(0.76, strength);
+    } else {
+      // Smart open-corner finishing opposite GK position (never shoots straight into GK's chest!)
+      const openSide = oppGk
+        ? oppGk.z > 0.18
+          ? -1
+          : oppGk.z < -0.18
+            ? 1
+            : kicker.z >= 0
+              ? -1
+              : 1
+        : kicker.z >= 0
+          ? -1
+          : 1;
+      const precision = Math.min(0.95, 0.72 + (kicker.data.shooting / 100) * 0.22);
+      aimCornerZ = openSide * (GOAL_HALF_WIDTH - 0.34) * precision;
+    }
+
+    aimCornerZ = Math.max(-GOAL_HALF_WIDTH + 0.26, Math.min(GOAL_HALF_WIDTH - 0.26, aimCornerZ));
 
     const dx = goalX - this.ball.x;
     const dz = aimCornerZ - this.ball.z;
     const dist = Math.max(3, Math.hypot(dx, dz));
 
-    // Overpace increases shot inaccuracy!
-    const skillErr = (100 - kicker.data.shooting) / 420;
-    const overpaceErr = kicker.overpace ? 0.16 : 0;
+    // Overpace increases shot inaccuracy; fresh star finishers stay laser-sharp into corners!
+    const skillErr = (100 - kicker.data.shooting) / 680;
+    const overpaceErr = kicker.overpace ? 0.13 : 0;
     const errAngle = (Math.random() - 0.5) * (skillErr + overpaceErr);
 
     const angle = Math.atan2(dz, dx) + errAngle;
-    // Powerful thunderbolt shooting physics (29.5 m/s crisp low drive -> 46.5+ m/s rocket!)
-    const shootAttrBoost = (kicker.data.shooting - 75) * 0.12;
-    const speed = 29.5 + power * 17.0 + shootAttrBoost;
-    const flightT = Math.min(1.1, dist / speed);
-    const targetH = Math.min(GOAL_HEIGHT - 0.25, 0.45 + power * 1.75);
-    const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.18, flightT);
-    const vy = Math.min(9.5, Math.max(1.8, ballisticVy + (kicker.overpace ? Math.random() * 1.4 : 0)));
+    // Blazing thunderbolt shooting power (36.5 m/s crisp drive -> 56~59 m/s rocket!)
+    const shootAttrBoost = (kicker.data.shooting - 75) * 0.16;
+    const speed = 36.5 + power * 19.5 + shootAttrBoost;
+    const flightT = Math.min(1.0, dist / speed);
+    const targetH = Math.min(GOAL_HEIGHT - 0.22, 0.42 + power * 1.82);
+    const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.15, flightT);
+    const vy = Math.min(10.2, Math.max(1.6, ballisticVy + (kicker.overpace ? Math.random() * 1.2 : 0)));
 
     // Preserve Q+A combo window if shooter volleys/finishes right after a Q+A cross!
     const inheritedQA = this.ball.lastKickWasQA && this.elapsed - this.ball.lastTouchTime < 2.2;
@@ -1876,7 +1955,7 @@ export class MatchEngine {
       intentionalPass: false,
       isQA: inheritedQA,
       isDeadball: false,
-      spinY: -Math.sign(aimCornerZ || 1) * power * 1.85
+      spinY: -Math.sign(aimCornerZ || 1) * power * 2.1
     });
 
     if (kicker.team === 'home') {
@@ -1888,8 +1967,8 @@ export class MatchEngine {
     }
 
     // Power Shot Impact Zoom-in (0.1s) + Camera Shake!
-    if (power >= 0.55) {
-      this.renderer.triggerImpactEffect(0.45 + power * 0.3);
+    if (power >= 0.52) {
+      this.renderer.triggerImpactEffect(0.5 + power * 0.32);
     }
   }
 

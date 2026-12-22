@@ -302,16 +302,17 @@ export class InstancedPlayers {
       rightArmOut = 0.85;
     }
 
-    // Goalkeeper diving save (especially David Raya 10ms flying dive!)
+    // Goalkeeper dramatic airborne full-stretch Superman dive!
     if (diveTimer > 0) {
-      bodyY = Math.max(bodyY, 0.55);
-      bodyRoll = diveDir * 1.32;
-      leftArmOut = 1.35;
-      rightArmOut = 1.35;
-      leftArmSwing = 1.1;
-      rightArmSwing = 1.1;
-      leftLegSwing = -0.25;
-      rightLegSwing = 0.25;
+      const facingSign = Math.cos(facing) >= 0 ? 1 : -1;
+      bodyY = Math.max(bodyY, 0.46);
+      bodyRoll = diveDir * facingSign * 1.48; // full horizontal stretch head-first toward diveDir!
+      leftArmOut = 0.24;
+      rightArmOut = 0.24;
+      leftArmSwing = 2.88; // both gloved hands outstretched full-length overhead!
+      rightArmSwing = 2.88;
+      leftLegSwing = -0.35;
+      rightLegSwing = 0.18;
     }
 
     // Automatic Random 3D Celebrations!

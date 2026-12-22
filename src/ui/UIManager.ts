@@ -3,8 +3,10 @@ import { MatchEngine } from '../engine/MatchEngine';
 import { SINGLE_CHALLENGES } from '../data/challenges';
 import {
   ALL_TEAMS,
+  LEAGUE_GROUPS,
   buildTeamLineup,
   getTeamById,
+  getTeamsByLeague,
   swapLineupPlayers
 } from '../data/rosters';
 import { NetworkManager } from '../net/NetworkManager';
@@ -13,6 +15,7 @@ import type {
   AudioMode,
   CornerTarget,
   IncomingChallenge,
+  LeagueGroup,
   MatchPhase,
   MatchSettings,
   MatchStats,
@@ -41,6 +44,7 @@ export class UIManager {
   private mpActiveTab: 'friends' | 'room' = 'friends';
   private mpStatusText = '이름으로 접속 중인 친구를 검색해 바로 대전 요청을 보낼 수 있습니다.';
   private activeModalKind: string | null = null;
+  private teamSearchQuery = '';
 
   constructor(engine: MatchEngine) {
     this.engine = engine;
@@ -219,11 +223,11 @@ export class UIManager {
       return;
     }
     const reqTeam = getTeamById(ch.fromTeamId);
-    const halfMin = (ch.halfSec / 60).toFixed(ch.halfSec % 60 === 0 ? 0 : 1);
+    const totalMin = Math.max(1, Math.round((ch.halfSec * 2) / 60));
     this.challengeToast.innerHTML = `
       <div class="ct-title">⚔️ ${this.escapeHtml(ch.fromName)}님의 대전 요청!</div>
       <div class="ct-sub">
-        상대 팀: <b>${this.escapeHtml(reqTeam.name)}</b> · 전/후반 ${halfMin}분<br/>
+        상대 팀: <b>${this.escapeHtml(reqTeam.name)}</b> · 총 ${totalMin}분 경기<br/>
         수락하면 내 팀(<b>${this.escapeHtml(this.homeLineup.team.name)}</b>)으로 바로 온라인 경기가 시작됩니다!
       </div>
       <div class="ct-actions">
@@ -642,12 +646,16 @@ export class UIManager {
             <div class="section-label">경기 및 교실 편의 설정</div>
             <div class="settings-grid">
               <div class="setting-item">
-                <label>전·후반 시간 (쉬는시간 프리셋)</label>
+                <label>총 경기 시간 (1분 ~ 10분)</label>
                 <select id="set-half">
-                  <option value="60" ${s.halfDurationSec === 60 ? 'selected' : ''}>각 1분 (초고속 2분)</option>
-                  <option value="90" ${s.halfDurationSec === 90 ? 'selected' : ''}>각 1.5분 (쉬는시간 기본)</option>
-                  <option value="120" ${s.halfDurationSec === 120 ? 'selected' : ''}>각 2분 (표준 5분 컷)</option>
-                  <option value="180" ${s.halfDurationSec === 180 ? 'selected' : ''}>각 3분 (정규 경기)</option>
+                  ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+                    .map((mins) => {
+                      const halfSec = mins * 30;
+                      const halfLabel = mins % 2 === 0 ? `각 ${mins / 2}분` : mins === 1 ? '각 30초' : `각 ${mins / 2}분`;
+                      const tag = mins === 3 ? ' · 쉬는시간 기본' : mins === 5 ? ' · 5분 컷' : mins === 10 ? ' · 풀매치' : '';
+                      return `<option value="${halfSec}" ${s.halfDurationSec === halfSec ? 'selected' : ''}>총 ${mins}분 (전·후반 ${halfLabel}${tag})</option>`;
+                    })
+                    .join('')}
                 </select>
               </div>
               <div class="setting-item">
@@ -756,60 +764,67 @@ export class UIManager {
       this.engine.startMatch(this.homeLineup, this.awayLineup, null);
     });
     document.getElementById('m-edit-name')?.addEventListener('click', () => this.showNamePromptModal(true));
-    document.getElementById('m-team-lineup')?.addEventListener('click', () => this.showTeamLineupModal('home', '26_27'));
+    document.getElementById('m-team-lineup')?.addEventListener('click', () =>
+      this.showTeamLineupModal('home', this.homeLineup.team.leagueGroup)
+    );
     document.getElementById('m-challenges')?.addEventListener('click', () => this.showChallengesModal());
     document.getElementById('m-multiplayer')?.addEventListener('click', () => this.showMultiplayerModal());
     document.getElementById('m-stats')?.addEventListener('click', () => this.showStatsModal());
   }
 
   // =========================================================================
-  // TEAM SELECTOR + PRE-MATCH 1:1 LINEUP/BENCH SWAP EDITOR
+  // TEAM SELECTOR + PRE-MATCH 1:1 LINEUP/BENCH SWAP EDITOR (ALL LEAGUES + NATIONAL + WB)
   // =========================================================================
   showTeamLineupModal(
     editingSide: TeamSide,
-    categoryFilter: '26_27' | 'wb',
+    leagueFilter: LeagueGroup,
     selectedStarterId: string | null = null
   ): void {
+    this.activeModalKind = 'lineup';
     const lineup = editingSide === 'home' ? this.homeLineup : this.awayLineup;
-    const teams = ALL_TEAMS.filter((t) => t.category === categoryFilter);
 
     this.modalRoot.innerHTML = `
       <div class="modal-card">
         <div class="modal-header">
           <div>
-            <div class="modal-title">👕 팀 선택 & 선발/벤치 1:1 라인업 편집</div>
-            <div class="modal-subtitle">선발 11명 외 나머지 선수는 교체 명단에 자동 배정됩니다 · 선수 2명을 클릭해 1:1 스왑하세요</div>
+            <div class="modal-title">👕 팀 선택 & 선발/벤치 1:1 라인업 편집 (${ALL_TEAMS.length}개 팀)</div>
+            <div class="modal-subtitle">EPL·라리가·분데스리가·세리에A·리그1·K리그1 전 팀 + 국가대표팀 24개국 + 2010~2026 WB</div>
           </div>
           <button id="btn-back-menu" class="btn btn-sm btn-ghost">← 돌아가기</button>
         </div>
 
         <div class="tab-row">
           <button class="tab-btn ${editingSide === 'home' ? 'active' : ''}" id="tab-home">
-            🏠 홈 팀: ${this.homeLineup.team.name}
+            🏠 홈 팀: ${this.escapeHtml(this.homeLineup.team.name)}
           </button>
           <button class="tab-btn ${editingSide === 'away' ? 'active' : ''}" id="tab-away">
-            ✈️ 원정 팀: ${this.awayLineup.team.name}
+            ✈️ 원정 팀: ${this.escapeHtml(this.awayLineup.team.name)}
           </button>
-          <span style="margin-left:auto" class="tab-btn ${categoryFilter === '26_27' ? 'active' : ''}" id="tab-cat-club">26/27 시즌 클럽</span>
-          <span class="tab-btn ${categoryFilter === 'wb' ? 'active' : ''}" id="tab-cat-wb">2010~2026 월드베스트 (WB)</span>
         </div>
 
-        <div class="pill-list">
-          ${teams
-            .map(
-              (t) => `
-            <button class="team-chip ${lineup.team.id === t.id ? 'active' : ''}" data-team-id="${t.id}">
-              <span class="chip-dot" style="background:${t.primaryColor}"></span>
-              ${t.name}
-            </button>
-          `
-            )
-            .join('')}
+        <div class="tab-row">
+          ${LEAGUE_GROUPS.map((g) => {
+            const count = getTeamsByLeague(g.id).length;
+            return `<button class="tab-btn ${leagueFilter === g.id ? 'active' : ''}" data-league-tab="${g.id}">${g.label} (${count})</button>`;
+          }).join('')}
         </div>
+
+        <div style="margin-bottom:8px">
+          <input
+            id="team-search-input"
+            class="search-input"
+            type="text"
+            placeholder="🔍 전체 ${ALL_TEAMS.length}개 팀 이름 검색 (예: 토트넘, 스페인, 울산, 브라이튼, 2010...)"
+            value="${this.escapeHtml(this.teamSearchQuery)}"
+            autocomplete="off"
+          />
+        </div>
+
+        <div id="team-chips-wrap" class="pill-list" style="max-height:140px;overflow-y:auto;padding-right:4px"></div>
 
         <div class="info-banner" style="margin-bottom:12px">
-          <b>${lineup.team.name}</b> · 포메이션 ${lineup.team.formation.join('-')} ·
-          ${lineup.synergy.active ? `<span style="color:#fde047">⚡ ${lineup.synergy.label}</span>` : '시너지 조건: 동일 연도 6명+ 또는 동일 리그 5명+'}
+          <b>${this.escapeHtml(lineup.team.name)}</b> (${lineup.team.leagueGroup}) · 포메이션 ${lineup.team.formation.join('-')} ·
+          ${lineup.synergy.active ? `<span style="color:#fde047">⚡ ${this.escapeHtml(lineup.synergy.label)}</span>` : '시너지 조건: 동일 연도 6명+ 또는 동일 리그 5명+'}
         </div>
 
         <div class="lineup-cols">
@@ -821,9 +836,9 @@ export class UIManager {
                   (p) => `
                 <div class="player-row ${selectedStarterId === p.id ? 'selected' : ''}" data-starter-id="${p.id}">
                   <span class="role-tag role-${p.role}">${p.role}</span>
-                  <span>#${p.number} <b>${p.name}</b></span>
+                  <span>#${p.number} <b>${this.escapeHtml(p.name)}</b></span>
                   ${p.traits?.includes('RAYA_OVERCLOCK') ? '<span class="rec-badge">10ms 라야</span>' : ''}
-                  <span style="font-size:11px;color:#94a3b8">${p.league}</span>
+                  <span style="font-size:11px;color:#94a3b8">${this.escapeHtml(p.league)}</span>
                   <span class="ovr-badge">${p.ovr}</span>
                 </div>
               `
@@ -840,9 +855,9 @@ export class UIManager {
                   (p) => `
                 <div class="player-row" data-bench-id="${p.id}">
                   <span class="role-tag role-${p.role}">${p.role}</span>
-                  <span>#${p.number} <b>${p.name}</b></span>
+                  <span>#${p.number} <b>${this.escapeHtml(p.name)}</b></span>
                   ${p.traits?.includes('RAYA_OVERCLOCK') ? '<span class="rec-badge">10ms 라야</span>' : ''}
-                  <span style="font-size:11px;color:#94a3b8">${p.league}</span>
+                  <span style="font-size:11px;color:#94a3b8">${this.escapeHtml(p.league)}</span>
                   <span class="ovr-badge">${p.ovr}</span>
                 </div>
               `
@@ -858,38 +873,77 @@ export class UIManager {
       </div>
     `;
 
+    const renderTeamChips = () => {
+      const wrap = document.getElementById('team-chips-wrap');
+      if (!wrap) return;
+      const q = this.teamSearchQuery.trim().toLowerCase();
+      const teams = q
+        ? ALL_TEAMS.filter(
+            (t) =>
+              t.name.toLowerCase().includes(q) ||
+              t.shortName.toLowerCase().includes(q) ||
+              t.leagueGroup.toLowerCase().includes(q)
+          )
+        : getTeamsByLeague(leagueFilter);
+
+      if (teams.length === 0) {
+        wrap.innerHTML = '<div style="font-size:12px;color:#94a3b8;padding:6px">검색된 팀이 없습니다.</div>';
+        return;
+      }
+
+      wrap.innerHTML = teams
+        .map(
+          (t) => `
+          <button class="team-chip ${lineup.team.id === t.id ? 'active' : ''}" data-team-id="${t.id}">
+            <span class="chip-dot" style="background:${t.primaryColor}"></span>
+            ${this.escapeHtml(t.name)}
+          </button>
+        `
+        )
+        .join('');
+
+      wrap.querySelectorAll<HTMLButtonElement>('[data-team-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const team = getTeamById(btn.dataset.teamId!);
+          const built = buildTeamLineup(team);
+          if (editingSide === 'home') {
+            this.homeLineup = built;
+            if (this.playerName) this.engine.net.updatePresence(this.playerName, built.team.id);
+          } else {
+            this.awayLineup = built;
+          }
+          this.showTeamLineupModal(editingSide, team.leagueGroup, null);
+        });
+      });
+    };
+
+    renderTeamChips();
+
+    const searchInput = document.getElementById('team-search-input') as HTMLInputElement;
+    searchInput?.addEventListener('input', () => {
+      this.teamSearchQuery = searchInput.value;
+      renderTeamChips();
+    });
+
     document.getElementById('btn-back-menu')?.addEventListener('click', () => this.showMainMenu());
     document.getElementById('tab-home')?.addEventListener('click', () =>
-      this.showTeamLineupModal('home', this.homeLineup.team.category)
+      this.showTeamLineupModal('home', this.homeLineup.team.leagueGroup)
     );
     document.getElementById('tab-away')?.addEventListener('click', () =>
-      this.showTeamLineupModal('away', this.awayLineup.team.category)
-    );
-    document.getElementById('tab-cat-club')?.addEventListener('click', () =>
-      this.showTeamLineupModal(editingSide, '26_27')
-    );
-    document.getElementById('tab-cat-wb')?.addEventListener('click', () =>
-      this.showTeamLineupModal(editingSide, 'wb')
+      this.showTeamLineupModal('away', this.awayLineup.team.leagueGroup)
     );
 
-    this.modalRoot.querySelectorAll<HTMLButtonElement>('[data-team-id]').forEach((btn) => {
+    this.modalRoot.querySelectorAll<HTMLButtonElement>('[data-league-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const team = getTeamById(btn.dataset.teamId!);
-        const built = buildTeamLineup(team);
-        if (editingSide === 'home') {
-          this.homeLineup = built;
-          if (this.playerName) this.engine.net.updatePresence(this.playerName, built.team.id);
-        } else {
-          this.awayLineup = built;
-        }
-        this.showTeamLineupModal(editingSide, categoryFilter, null);
+        this.teamSearchQuery = '';
+        this.showTeamLineupModal(editingSide, btn.dataset.leagueTab as LeagueGroup);
       });
     });
 
     this.modalRoot.querySelectorAll<HTMLElement>('[data-starter-id]').forEach((row) => {
       row.addEventListener('click', () => {
         const sid = row.dataset.starterId!;
-        this.showTeamLineupModal(editingSide, categoryFilter, selectedStarterId === sid ? null : sid);
+        this.showTeamLineupModal(editingSide, leagueFilter, selectedStarterId === sid ? null : sid);
       });
     });
 
@@ -897,21 +951,20 @@ export class UIManager {
       row.addEventListener('click', () => {
         const bid = row.dataset.benchId!;
         if (!selectedStarterId) {
-          // If user clicks bench first, swap with same-position starter automatically!
           const benchP = lineup.bench.find((b) => b.id === bid);
           const sameRoleStarter = lineup.startingXI.find((s) => s.role === benchP?.role) ?? lineup.startingXI[10];
           if (sameRoleStarter) {
             const swapped = swapLineupPlayers(lineup, sameRoleStarter.id, bid);
             if (editingSide === 'home') this.homeLineup = swapped;
             else this.awayLineup = swapped;
-            this.showTeamLineupModal(editingSide, categoryFilter, null);
+            this.showTeamLineupModal(editingSide, leagueFilter, null);
           }
           return;
         }
         const swapped = swapLineupPlayers(lineup, selectedStarterId, bid);
         if (editingSide === 'home') this.homeLineup = swapped;
         else this.awayLineup = swapped;
-        this.showTeamLineupModal(editingSide, categoryFilter, null);
+        this.showTeamLineupModal(editingSide, leagueFilter, null);
       });
     });
 
@@ -1207,7 +1260,7 @@ export class UIManager {
     });
     document.getElementById('sum-teams')?.addEventListener('click', () => {
       this.engine.returnToMenu();
-      this.showTeamLineupModal('home', this.homeLineup.team.category);
+      this.showTeamLineupModal('home', this.homeLineup.team.leagueGroup);
     });
     document.getElementById('sum-menu')?.addEventListener('click', () => {
       this.engine.net.leaveMatch();

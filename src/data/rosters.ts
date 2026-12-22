@@ -1,5 +1,7 @@
 import rawRosters from './rosters.json';
+import leaguesFull from './leagues_full.json';
 import type {
+  LeagueGroup,
   PlayerRosterEntry,
   PlayerTrait,
   PositionRole,
@@ -9,12 +11,13 @@ import type {
 } from '../types/game';
 
 type RawPlayerTuple = [string, number, PositionRole, number, string, PlayerTrait[]];
+type CompactStarTuple = [string, number, PositionRole, number, PlayerTrait[]?];
 
 interface RawTeam {
   id: string;
   name: string;
   shortName: string;
-  category: '26_27' | 'wb';
+  category: '26_27' | 'national' | 'wb';
   year?: number;
   primaryColor: string;
   secondaryColor: string;
@@ -22,6 +25,24 @@ interface RawTeam {
   gkColor: string;
   formation: [number, number, number];
   players: RawPlayerTuple[];
+}
+
+interface CompactLeagueFile {
+  leagues: Array<{
+    league: LeagueGroup;
+    category: '26_27' | 'national';
+    teams: Array<{
+      id: string;
+      name: string;
+      short: string;
+      c1: string;
+      c2: string;
+      sh: string;
+      gk: string;
+      ovr: number;
+      stars: CompactStarTuple[];
+    }>;
+  }>;
 }
 
 const SKIN_TONES = ['#f3cfb3', '#e2b28c', '#c68d63', '#8d5524', '#f7d8c0'];
@@ -86,14 +107,29 @@ function deriveAttributes(
     pace: clamp(ovr + 1 + speedBoost + jitter(1)),
     shooting: clamp(ovr + 2 + deadballBoost + jitter(2)),
     passing: clamp(ovr - 6 + playBoost + jitter(3)),
-    dribbling: clamp(ovr + 1 + playBoost + jitter(4)),
+    dribbling: clamp(ovr + 1 + jitter(4)),
     defending: clamp(46 + jitter(5)),
     physical: clamp(ovr - 6 + wallBoost + jitter(6))
   };
 }
 
-export const ALL_TEAMS: TeamRoster[] = (rawRosters.teams as unknown as RawTeam[]).map((raw) => {
-  const eraLabel = raw.category === 'wb' ? `${raw.year} WB` : '26/27 시즌';
+function inferLeagueGroup(raw: RawTeam): LeagueGroup {
+  if (raw.category === 'wb') return '월드베스트';
+  if (raw.id === 'kor_2627') return '국가대표';
+  const mainLeague = raw.players[0]?.[4] ?? 'EPL';
+  if (mainLeague === 'EPL' || mainLeague === '라리가' || mainLeague === '분데스리가' || mainLeague === '세리에A' || mainLeague === '리그1') {
+    return mainLeague;
+  }
+  return 'EPL';
+}
+
+const coreTeams: TeamRoster[] = (rawRosters.teams as unknown as RawTeam[]).map((raw) => {
+  const isKorNational = raw.id === 'kor_2627';
+  const leagueGroup = inferLeagueGroup(raw);
+  const category: TeamRoster['category'] = isKorNational ? 'national' : raw.category;
+  const eraLabel =
+    category === 'wb' ? `${raw.year} WB` : category === 'national' ? '국가대표 26/27' : '26/27 시즌';
+
   const squad: PlayerRosterEntry[] = raw.players.map((tuple, idx) => {
     const [name, number, role, ovr, league, traits] = tuple;
     const id = `${raw.id}_p${idx}`;
@@ -108,37 +144,94 @@ export const ALL_TEAMS: TeamRoster[] = (rawRosters.teams as unknown as RawTeam[]
       ...attrs,
       skinTone: SKIN_TONES[h % SKIN_TONES.length],
       hairColor: HAIR_COLORS[(h >> 3) % HAIR_COLORS.length],
-      league,
+      league: isKorNational ? '국가대표' : league,
       era: eraLabel,
       traits
     };
   });
 
-  // First 11 players are default startingXI; all remaining squad members auto-assigned to bench!
-  const startingIds = squad.slice(0, 11).map((p) => p.id);
-
   return {
     id: raw.id,
-    name: raw.name,
+    name: isKorNational ? '🇰🇷 대한민국 대표팀' : raw.name,
     shortName: raw.shortName,
-    category: raw.category,
+    category,
+    leagueGroup,
     year: raw.year,
     primaryColor: raw.primaryColor,
     secondaryColor: raw.secondaryColor,
     shortsColor: raw.shortsColor,
     gkColor: raw.gkColor,
     formation: raw.formation,
-    startingIds,
+    startingIds: squad.slice(0, 11).map((p) => p.id),
     squad
   };
 });
+
+const expandedTeams: TeamRoster[] = [];
+for (const group of (leaguesFull as unknown as CompactLeagueFile).leagues) {
+  for (const t of group.teams) {
+    const eraLabel = group.category === 'national' ? '국가대표 26/27' : '26/27 시즌';
+    const squad: PlayerRosterEntry[] = t.stars.map((star, idx) => {
+      const [name, number, role, ovr, traits = []] = star;
+      const id = `${t.id}_p${idx}`;
+      const h = hashStr(name + t.id);
+      const attrs = deriveAttributes(role, ovr, traits, h);
+      return {
+        id,
+        name,
+        number,
+        role,
+        ovr,
+        ...attrs,
+        skinTone: SKIN_TONES[h % SKIN_TONES.length],
+        hairColor: HAIR_COLORS[(h >> 3) % HAIR_COLORS.length],
+        league: group.league,
+        era: eraLabel,
+        traits
+      };
+    });
+
+    expandedTeams.push({
+      id: t.id,
+      name: t.name,
+      shortName: t.short,
+      category: group.category,
+      leagueGroup: group.league,
+      year: 2027,
+      primaryColor: t.c1,
+      secondaryColor: t.c2,
+      shortsColor: t.sh,
+      gkColor: t.gk,
+      formation: [4, 3, 3],
+      startingIds: squad.slice(0, 11).map((p) => p.id),
+      squad
+    });
+  }
+}
+
+export const ALL_TEAMS: TeamRoster[] = [...coreTeams, ...expandedTeams];
+
+export const LEAGUE_GROUPS: Array<{ id: LeagueGroup; label: string }> = [
+  { id: 'EPL', label: '🏴 EPL' },
+  { id: '라리가', label: '🇪🇸 라리가' },
+  { id: '분데스리가', label: '🇩🇪 분데스리가' },
+  { id: '세리에A', label: '🇮🇹 세리에A' },
+  { id: '리그1', label: '🇫🇷 리그1' },
+  { id: 'K리그1', label: '🇰🇷 K리그1' },
+  { id: '국가대표', label: '🌍 국가대표팀' },
+  { id: '월드베스트', label: '🏆 2010~2026 WB' }
+];
 
 export function getTeamById(id: string): TeamRoster {
   return ALL_TEAMS.find((t) => t.id === id) ?? ALL_TEAMS[0];
 }
 
+export function getTeamsByLeague(group: LeagueGroup): TeamRoster[] {
+  return ALL_TEAMS.filter((t) => t.leagueGroup === group);
+}
+
 /**
- * Computes WB/Club Synergy Mini-Badge:
+ * Computes WB/Club/National Synergy Mini-Badge:
  * Same year/era (>= 6 starters) OR same league (>= 5 starters) -> +2% passing & positioning bonus.
  */
 export function calculateSynergy(startingXI: PlayerRosterEntry[]): TeamSynergy {
@@ -207,7 +300,6 @@ export function buildTeamLineup(team: TeamRoster, customStartingIds?: string[]):
     }
   }
 
-  // Ensure strictly 11 starters if custom list had fewer
   while (startingXI.length < 11 && bench.length > 0) {
     startingXI.push(bench.shift()!);
   }
@@ -246,4 +338,3 @@ export function swapLineupPlayers(
     synergy: calculateSynergy(nextStart)
   };
 }
-

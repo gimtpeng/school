@@ -66,11 +66,22 @@ export interface PlayerRosterEntry {
   traits?: PlayerTrait[];
 }
 
+export type LeagueGroup =
+  | 'EPL'
+  | '라리가'
+  | '분데스리가'
+  | '세리에A'
+  | '리그1'
+  | 'K리그1'
+  | '국가대표'
+  | '월드베스트';
+
 export interface TeamRoster {
   id: string;
   name: string;
   shortName: string;
-  category: '26_27' | 'wb';
+  category: '26_27' | 'national' | 'wb';
+  leagueGroup: LeagueGroup;
   year?: number;
   primaryColor: string;
   secondaryColor: string;
