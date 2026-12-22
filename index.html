@@ -103,6 +103,19 @@
           </div>
         </div>
 
+        <!-- Penalty Kick Quick Aim & Shoot Bar (Keyboard ◀▶▲▼ + D OR 1-Click Corner) -->
+        <div id="pk-bar" class="setpiece-bar hidden">
+          <div class="setpiece-title">🎯 페널티킥 조준 (◀▶ 좌우 · ▲▼ 높이 · D 강슛)</div>
+          <div class="setpiece-btns" style="flex-wrap:wrap;justify-content:center">
+            <button class="sp-btn" data-pk-x="-0.85" data-pk-y="1.95">↖ 좌상단</button>
+            <button class="sp-btn" data-pk-x="-0.85" data-pk-y="0.55">↙ 좌하단</button>
+            <button class="sp-btn" data-pk-x="0" data-pk-y="1.65">⬆ 정면상단</button>
+            <button class="sp-btn" data-pk-x="0.85" data-pk-y="0.55">↘ 우하단</button>
+            <button class="sp-btn" data-pk-x="0.85" data-pk-y="1.95">↗ 우상단</button>
+            <button class="sp-btn" id="btn-pk-fire" style="background:#ef4444;border-color:#fca5a5;color:#fff">⚡ 슛!</button>
+          </div>
+        </div>
+
         <!-- VAR / -2s Replay Overlay -->
         <div id="replay-overlay" class="replay-overlay hidden">
           <div class="replay-top-badge">
@@ -174,6 +187,9 @@
 
       <!-- Modal Layer (Menu, Lineup, Challenges, Sub, Halftime, Summary, Stats, Multiplayer, Pause) -->
       <div id="modal-root" class="modal-root"></div>
+
+      <!-- Global Incoming Friend Match Challenge Notification (Always on top!) -->
+      <div id="challenge-toast" class="challenge-toast hidden"></div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

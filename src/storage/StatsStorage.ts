@@ -1,6 +1,7 @@
 import type { CareerStats, MatchStats, RivalryRecord } from '../types/game';
 
 const STORAGE_KEY = 'school_soccer_3d_career_v18';
+const NAME_STORAGE_KEY = 'school_soccer_3d_player_name';
 
 function createDefaultCareer(): CareerStats {
   return {
@@ -102,6 +103,25 @@ export class StatsStorage {
     const fresh = createDefaultCareer();
     this.save(fresh);
     return fresh;
+  }
+
+  static getPlayerName(): string | null {
+    try {
+      const n = localStorage.getItem(NAME_STORAGE_KEY);
+      return n && n.trim() ? n.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  static setPlayerName(name: string): string {
+    const cleaned = name.trim().slice(0, 16);
+    try {
+      if (cleaned) localStorage.setItem(NAME_STORAGE_KEY, cleaned);
+    } catch {
+      // ignore
+    }
+    return cleaned;
   }
 }
 

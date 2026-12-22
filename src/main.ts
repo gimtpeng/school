@@ -4,6 +4,7 @@ import { MatchEngine } from './engine/MatchEngine';
 import { InputManager } from './input/InputManager';
 import { NetworkManager } from './net/NetworkManager';
 import { SceneRenderer } from './render/SceneRenderer';
+import { StatsStorage } from './storage/StatsStorage';
 import { UIManager } from './ui/UIManager';
 import type { MatchSettings } from './types/game';
 
@@ -70,7 +71,13 @@ function bootstrap(): void {
   });
 
   ui = new UIManager(engine);
-  ui.showMainMenu();
+  const savedName = StatsStorage.getPlayerName();
+  if (savedName) {
+    ui.playerName = savedName;
+  }
+  // Always ask/confirm player name at startup (pre-filled with last saved name for 1-click entry,
+  // ideal for shared classroom Divets and 2-tab multiplayer testing!)
+  ui.showNamePromptModal(false);
   engine.startLoop();
 }
 

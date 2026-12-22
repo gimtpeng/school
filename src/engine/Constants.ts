@@ -19,11 +19,11 @@ export const PENALTY_SPOT_DIST = 11.0;
 export const CENTER_CIRCLE_RADIUS = 9.15;
 
 export const BALL_RADIUS = 0.24; // slightly stylized for crisp low-poly readability
-export const GRAVITY = 19.5;     // snappy arcade-sim soccer gravity
-export const BALL_BOUNCE = 0.56;
-export const BALL_GROUND_FRICTION = 0.985;
-export const BALL_RAIN_FRICTION = 0.976; // Rain increases ball rolling resistance!
-export const BALL_AIR_DRAG = 0.996;
+export const GRAVITY = 16.8;     // crisp punchy trajectory for strong shots
+export const BALL_BOUNCE = 0.58;
+export const BALL_GROUND_FRICTION = 0.989;
+export const BALL_RAIN_FRICTION = 0.980; // Rain increases ball rolling resistance!
+export const BALL_AIR_DRAG = 0.9982;
 
 export const PLAYER_RADIUS = 0.45;
 export const PLAYER_HEIGHT = 1.82;

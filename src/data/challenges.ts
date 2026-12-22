@@ -60,7 +60,23 @@ export const SINGLE_CHALLENGES: ChallengeDefinition[] = [
     startScoreAway: 0,
     startPhase: 'free_kick',
     objectiveType: 'score_free_kick',
-    objectiveText: '목표: 데드볼 프리킥(D 게이지) 또는 경기 내 득점으로 승리하세요!'
+    objectiveText: '목표: 데드볼 프리킥(◀▶ 과녁 조준 + D 강슛)으로 득점해 승리하세요!'
+  },
+  {
+    id: 'penalty_kick_duel',
+    title: '⚡ 페널티킥 정밀 조준 챌린지',
+    subtitle: '3D 과녁으로 상·하·좌·우 코너를 정밀 조준해 다비드 라야 상대로 PK 성공!',
+    badge: 'PK 조준',
+    homeTeamId: 'kor_2627',
+    awayTeamId: 'ars_2627',
+    weather: 'night',
+    durationSec: 90,
+    startHalf: 2,
+    startScoreHome: 0,
+    startScoreAway: 0,
+    startPhase: 'penalty_kick',
+    objectiveType: 'score_vs_raya',
+    objectiveText: '목표: ◀▶▲▼(또는 하단 코너 버튼)으로 3D 과녁을 맞추고 [D] 강슛으로 PK 득점!'
   }
 ];
 

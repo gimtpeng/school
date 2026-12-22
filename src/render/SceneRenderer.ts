@@ -17,6 +17,7 @@ import {
   POST_RADIUS
 } from '../engine/Constants';
 import type {
+  AimReticleState,
   BallSim,
   MatchPhase,
   PlayerSim,
@@ -52,6 +53,9 @@ export class SceneRenderer {
   private handballRing: THREE.Mesh;
   private spraySpotMesh: THREE.Mesh;
   private sprayWallMesh: THREE.Mesh;
+  private aimReticleGroup: THREE.Group;
+  private aimOuterRing: THREE.Mesh;
+  private aimInnerDot: THREE.Mesh;
 
   private rainMesh: THREE.InstancedMesh;
   private rainSeeds: Array<{ x: number; y: number; z: number; speed: number }> = [];
@@ -198,12 +202,38 @@ export class SceneRenderer {
     this.sprayWallMesh.position.y = 0.05;
     this.sprayWallMesh.visible = false;
 
+    // 3D Penalty / Free-Kick Aim Reticle inside goal mouth!
+    this.aimReticleGroup = new THREE.Group();
+    const outerGeo = new THREE.TorusGeometry(0.46, 0.055, 8, 24);
+    outerGeo.rotateY(Math.PI / 2);
+    this.aimOuterRing = new THREE.Mesh(
+      outerGeo,
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, depthTest: false })
+    );
+    const innerGeo = new THREE.SphereGeometry(0.12, 8, 8);
+    this.aimInnerDot = new THREE.Mesh(
+      innerGeo,
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false })
+    );
+    const crossH = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.05, 1.15),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })
+    );
+    const crossV = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 1.15, 0.05),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })
+    );
+    this.aimReticleGroup.add(this.aimOuterRing, this.aimInnerDot, crossH, crossV);
+    this.aimReticleGroup.renderOrder = 99;
+    this.aimReticleGroup.visible = false;
+
     this.scene.add(
       this.varDefLine,
       this.varAttLine,
       this.handballRing,
       this.spraySpotMesh,
-      this.sprayWallMesh
+      this.sprayWallMesh,
+      this.aimReticleGroup
     );
 
     // Rain Instanced Particles
@@ -469,7 +499,8 @@ export class SceneRenderer {
     activeHomeId: string | null,
     activeAwayId: string | null,
     showAwayRing: boolean,
-    replay: ReplayContext | null
+    replay: ReplayContext | null,
+    aimReticle?: AimReticleState
   ): void {
     // Track FPS & <30fps Automatic LOD switch
     this.fpsAccumTime += dt;
@@ -596,6 +627,23 @@ export class SceneRenderer {
       this.ballTrail.visible = false;
     }
 
+    // 3D Penalty / Free Kick Aim Reticle
+    if (aimReticle && aimReticle.visible) {
+      this.aimReticleGroup.visible = true;
+      this.aimReticleGroup.position.set(aimReticle.x, aimReticle.y, aimReticle.z);
+      const pulse = 1 + Math.sin(elapsed * 9) * 0.08 - aimReticle.power * 0.2;
+      this.aimReticleGroup.scale.setScalar(Math.max(0.65, pulse));
+      const col =
+        aimReticle.power > 0.92
+          ? 0xef4444
+          : aimReticle.power > 0.45
+          ? 0xfacc15
+          : 0x22c55e;
+      (this.aimOuterRing.material as THREE.MeshBasicMaterial).color.setHex(col);
+    } else {
+      this.aimReticleGroup.visible = false;
+    }
+
     // Update Camera
     this.updateCamera(dt, elapsed, phase, { x: targetBallX, y: targetBallY, z: targetBallZ }, replay);
     this.renderer.render(this.scene, this.camera);
@@ -641,12 +689,21 @@ export class SceneRenderer {
       lookX = ballPos.x;
       lookY = 1.2;
       lookZ = ballPos.z;
-    } else if (phase === 'free_kick' || phase === 'indirect_free_kick' || phase === 'penalty_kick') {
+    } else if (phase === 'penalty_kick') {
+      // Crystal-clear centered behind-the-ball PK camera looking straight into goal!
+      const attackDir = ballPos.x >= 0 ? 1 : -1;
+      desiredX = ballPos.x - attackDir * 10.6;
+      desiredY = 4.3;
+      desiredZ = 0;
+      lookX = attackDir * HALF_LENGTH;
+      lookY = 1.35;
+      lookZ = 0;
+    } else if (phase === 'free_kick' || phase === 'indirect_free_kick') {
       // Dramatic behind-the-ball set piece camera facing the goal
       const attackDir = ballPos.x >= 0 ? 1 : -1;
-      desiredX = ballPos.x - attackDir * 13.5;
-      desiredY = 6.2;
-      desiredZ = ballPos.z + 4.5;
+      desiredX = ballPos.x - attackDir * 13.0;
+      desiredY = 5.8;
+      desiredZ = ballPos.z * 0.9;
       lookX = attackDir * HALF_LENGTH;
       lookY = 1.4;
       lookZ = 0;

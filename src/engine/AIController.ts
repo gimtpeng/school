@@ -1,6 +1,7 @@
 import {
   BASE_RUN_SPEED,
   GOAL_HALF_WIDTH,
+  GRAVITY,
   HALF_LENGTH,
   HALF_WIDTH,
   NORMAL_GK_REACTION_SEC,
@@ -156,7 +157,7 @@ export class AIController {
       const timeToLine = (desiredX - ball.x) / ball.vx;
       if (timeToLine > 0 && timeToLine < 2.2) {
         const predictedZ = ball.z + ball.vz * timeToLine;
-        const predictedY = Math.max(0.25, ball.y + ball.vy * timeToLine - 0.5 * 19.5 * timeToLine * timeToLine);
+        const predictedY = Math.max(0.25, ball.y + ball.vy * timeToLine - 0.5 * GRAVITY * timeToLine * timeToLine);
 
         // New shot detected -> start reaction delay (Raya = 10ms, Normal = 160ms)
         if (ball.lastTouchTime > st.lastShotTimestamp + 0.05) {

@@ -12,6 +12,7 @@ import { StatsStorage } from '../storage/StatsStorage';
 import type {
   AudioMode,
   CornerTarget,
+  IncomingChallenge,
   MatchPhase,
   MatchSettings,
   MatchStats,
@@ -26,27 +27,34 @@ export class UIManager {
   private modalRoot: HTMLElement;
   private hudLayer: HTMLElement;
   private screenFlash: HTMLElement;
+  private challengeToast: HTMLElement;
 
   homeLineup: TeamLineup;
   awayLineup: TeamLineup;
+  playerName = '';
 
   private alertTimeout: number | null = null;
   private flashTimeout: number | null = null;
   private mpRoomInput = this.randomRoomCode();
   private mpServerUrl = '';
-  private mpStatusText = 'WSS(443) 단일 포트로 학교 와이파이 환경에서도 방화벽 없이 연결합니다.';
+  private mpSearchQuery = '';
+  private mpActiveTab: 'friends' | 'room' = 'friends';
+  private mpStatusText = '이름으로 접속 중인 친구를 검색해 바로 대전 요청을 보낼 수 있습니다.';
+  private activeModalKind: string | null = null;
 
   constructor(engine: MatchEngine) {
     this.engine = engine;
     this.modalRoot = document.getElementById('modal-root')!;
     this.hudLayer = document.getElementById('hud-layer')!;
     this.screenFlash = document.getElementById('screen-flash')!;
+    this.challengeToast = document.getElementById('challenge-toast')!;
 
     // Default exciting matchup: Real Madrid 26/27 vs Arsenal 26/27 (with David Raya!)
     this.homeLineup = buildTeamLineup(getTeamById('rma_2627'));
     this.awayLineup = buildTeamLineup(getTeamById('ars_2627'));
 
     this.bindStaticHudButtons();
+    this.bindGlobalNetworkCallbacks();
     this.updateAudioButtonIcon();
   }
 
@@ -122,6 +130,123 @@ export class UIManager {
         }
       });
     });
+
+    // Penalty Kick Quick-Corner Preset & Shoot buttons
+    document.querySelectorAll<HTMLButtonElement>('#pk-bar [data-pk-x]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const x = Number(btn.dataset.pkX);
+        const y = Number(btn.dataset.pkY);
+        this.engine.setPenaltyPreset(x, y);
+        document.querySelectorAll('#pk-bar [data-pk-x]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+    document.getElementById('btn-pk-fire')?.addEventListener('click', () => {
+      this.engine.firePenaltyNow(0.8);
+    });
+  }
+
+  private bindGlobalNetworkCallbacks(): void {
+    const net = this.engine.net;
+
+    net.onLobbyUpdate = () => {
+      if (this.activeModalKind === 'multiplayer' && this.mpActiveTab === 'friends') {
+        this.refreshFriendListDOM();
+      } else if (this.activeModalKind === 'menu') {
+        const pill = document.getElementById('menu-online-pill');
+        if (pill) {
+          pill.textContent = net.lobbyConnected
+            ? `🟢 온라인 ${net.onlinePlayers.length}명`
+            : '⚪ 오프라인';
+        }
+      }
+    };
+
+    net.onIncomingChallenge = (ch) => {
+      this.renderIncomingChallengeToast(ch);
+    };
+
+    net.onChallengeResult = (msg) => {
+      if (msg.status === 'accepted' && msg.homeTeamId && msg.awayTeamId) {
+        this.renderIncomingChallengeToast(null);
+        this.homeLineup = buildTeamLineup(getTeamById(msg.homeTeamId));
+        this.awayLineup = buildTeamLineup(getTeamById(msg.awayTeamId));
+        if (msg.weather) this.engine.settings.weather = msg.weather;
+        if (msg.halfSec) this.engine.settings.halfDurationSec = msg.halfSec;
+        this.clearModal();
+        this.engine.startMatch(this.homeLineup, this.awayLineup, null);
+        this.showVisualAlert({
+          id: Date.now(),
+          icon: '⚔️',
+          text: `${msg.opponentName ?? '친구'}님과 온라인 대전 시작!`,
+          subtext: msg.role === 'host' ? '홈 팀(왼쪽 → 오른쪽 공격)' : '원정 팀(오른쪽 → 왼쪽 공격)',
+          color: 'cyan',
+          durationMs: 2600
+        });
+        return;
+      }
+
+      this.mpStatusText = msg.message ?? this.mpStatusText;
+      if (this.activeModalKind === 'multiplayer') {
+        const box = document.getElementById('mp-status-box');
+        if (box) box.textContent = this.mpStatusText;
+        this.refreshFriendListDOM();
+      } else if (msg.message) {
+        this.showVisualAlert({
+          id: Date.now(),
+          icon: msg.status === 'declined' ? '❌' : '🔔',
+          text: msg.message,
+          color: msg.status === 'declined' ? 'yellow' : 'cyan',
+          durationMs: 2400
+        });
+      }
+    };
+
+    net.onStartMatch = (msg) => {
+      this.homeLineup = buildTeamLineup(getTeamById(msg.homeTeamId));
+      this.awayLineup = buildTeamLineup(getTeamById(msg.awayTeamId));
+      this.engine.settings.weather = msg.weather;
+      this.engine.settings.halfDurationSec = msg.halfSec;
+      this.clearModal();
+      this.engine.startMatch(this.homeLineup, this.awayLineup, null);
+    };
+  }
+
+  private renderIncomingChallengeToast(ch: IncomingChallenge | null): void {
+    if (!ch) {
+      this.challengeToast.classList.add('hidden');
+      this.challengeToast.innerHTML = '';
+      return;
+    }
+    const reqTeam = getTeamById(ch.fromTeamId);
+    const halfMin = (ch.halfSec / 60).toFixed(ch.halfSec % 60 === 0 ? 0 : 1);
+    this.challengeToast.innerHTML = `
+      <div class="ct-title">⚔️ ${this.escapeHtml(ch.fromName)}님의 대전 요청!</div>
+      <div class="ct-sub">
+        상대 팀: <b>${this.escapeHtml(reqTeam.name)}</b> · 전/후반 ${halfMin}분<br/>
+        수락하면 내 팀(<b>${this.escapeHtml(this.homeLineup.team.name)}</b>)으로 바로 온라인 경기가 시작됩니다!
+      </div>
+      <div class="ct-actions">
+        <button id="ct-accept" class="btn btn-primary btn-sm">✅ 수락하고 시작</button>
+        <button id="ct-decline" class="btn btn-danger btn-sm">❌ 거절</button>
+      </div>
+    `;
+    this.challengeToast.classList.remove('hidden');
+
+    document.getElementById('ct-accept')?.addEventListener('click', () => {
+      this.engine.net.respondChallenge(ch.challengeId, true, this.homeLineup.team.id);
+    });
+    document.getElementById('ct-decline')?.addEventListener('click', () => {
+      this.engine.net.respondChallenge(ch.challengeId, false, this.homeLineup.team.id);
+    });
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   private updateAudioButtonIcon(): void {
@@ -132,6 +257,7 @@ export class UIManager {
   }
 
   clearModal(): void {
+    this.activeModalKind = null;
     this.modalRoot.innerHTML = '';
   }
 
@@ -192,13 +318,23 @@ export class UIManager {
     // Toggle set-piece overlays cleanly
     const cornerBar = document.getElementById('corner-bar');
     const wallBar = document.getElementById('wall-bar');
+    const pkBar = document.getElementById('pk-bar');
     const replayOverlay = document.getElementById('replay-overlay');
     const celebBar = document.getElementById('celebration-bar');
 
-    const showCorner =
-      phase === 'corner_kick' &&
-      (this.engine.setPieceTeam === 'home' || this.engine.settings.controlScheme === 'local_2p');
+    const isLocalPlayerTakingSetPiece = this.engine.net.isMultiplayerActive()
+      ? (this.engine.net.role === 'host' && this.engine.setPieceTeam === 'home') ||
+        (this.engine.net.role === 'guest' && this.engine.setPieceTeam === 'away')
+      : this.engine.setPieceTeam === 'home' || this.engine.settings.controlScheme === 'local_2p';
+
+    const showCorner = phase === 'corner_kick' && isLocalPlayerTakingSetPiece;
     cornerBar?.classList.toggle('hidden', !showCorner);
+
+    const showPk = phase === 'penalty_kick' && isLocalPlayerTakingSetPiece;
+    pkBar?.classList.toggle('hidden', !showPk);
+    if (showPk) {
+      document.querySelectorAll('#pk-bar [data-pk-x]').forEach((b) => b.classList.remove('active'));
+    }
 
     const showWall = phase === 'free_kick' || phase === 'indirect_free_kick';
     wallBar?.classList.toggle('hidden', !showWall);
@@ -385,11 +521,76 @@ export class UIManager {
   }
 
   // =========================================================================
+  // FIRST-TIME STARTUP PLAYER NAME PROMPT (이름 등록)
+  // =========================================================================
+  showNamePromptModal(isRename = false): void {
+    this.activeModalKind = 'name_prompt';
+    const current = this.playerName || StatsStorage.getPlayerName() || '';
+
+    this.modalRoot.innerHTML = `
+      <div class="modal-card compact">
+        <div class="modal-header">
+          <div>
+            <div class="modal-title">👤 ${isRename ? '내 이름 변경' : '반가워요! 이름을 알려주세요'}</div>
+            <div class="modal-subtitle">입력한 이름으로 친구가 나를 검색해 바로 대전 요청을 보낼 수 있어요</div>
+          </div>
+          ${isRename ? '<button id="np-cancel" class="btn btn-sm btn-ghost">취소</button>' : ''}
+        </div>
+
+        <div class="section-box" style="margin-bottom:14px">
+          <label style="display:block;font-size:12px;font-weight:800;color:#cbd5e1;margin-bottom:8px">
+            사용할 이름 (닉네임, 1~16자)
+          </label>
+          <input
+            id="np-input"
+            class="search-input"
+            type="text"
+            maxlength="16"
+            placeholder="예: 김민수, 시우, 손흥민7"
+            value="${this.escapeHtml(current)}"
+            autocomplete="off"
+          />
+          <div id="np-error" style="color:#f87171;font-size:12px;margin-top:6px;min-height:16px"></div>
+        </div>
+
+        <button id="np-submit" class="btn btn-primary" style="width:100%;padding:13px;font-size:15px">
+          ✅ ${isRename ? '이름 저장하기' : '이름 등록하고 시작하기'}
+        </button>
+      </div>
+    `;
+
+    const inputEl = document.getElementById('np-input') as HTMLInputElement;
+    const errEl = document.getElementById('np-error')!;
+    inputEl?.focus();
+    inputEl?.select();
+
+    const submit = () => {
+      const val = inputEl.value.trim();
+      if (!val) {
+        errEl.textContent = '이름을 한 글자 이상 입력해주세요!';
+        inputEl.focus();
+        return;
+      }
+      this.playerName = StatsStorage.setPlayerName(val);
+      this.engine.net.connectLobby(this.playerName, this.homeLineup.team.id, this.mpServerUrl || undefined);
+      this.showMainMenu();
+    };
+
+    document.getElementById('np-submit')?.addEventListener('click', submit);
+    document.getElementById('np-cancel')?.addEventListener('click', () => this.showMainMenu());
+    inputEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submit();
+    });
+  }
+
+  // =========================================================================
   // MAIN MENU
   // =========================================================================
   showMainMenu(): void {
+    this.activeModalKind = 'menu';
     const s = this.engine.settings;
     const career = StatsStorage.load();
+    const net = this.engine.net;
 
     this.modalRoot.innerHTML = `
       <div class="modal-card">
@@ -398,7 +599,11 @@ export class UIManager {
             <div class="modal-title">⚽ 3D Soccer League 11v11</div>
             <div class="modal-subtitle">학교 디벗 60fps 로우폴리 3D 축구 · PWA 오프라인 지원 · 26/27 & 2010~2026 WB 로스터</div>
           </div>
-          <span class="util-badge">통산 ${career.wins}승 ${career.draws}무 ${career.losses}패</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+            <span id="menu-online-pill" class="util-badge">${net.lobbyConnected ? `🟢 온라인 ${net.onlinePlayers.length}명` : '⚪ 오프라인'}</span>
+            <button id="m-edit-name" class="util-btn" title="내 이름 변경">👤 ${this.escapeHtml(this.playerName || '이름 설정')} ✏️</button>
+            <span class="util-badge">통산 ${career.wins}승 ${career.draws}무 ${career.losses}패</span>
+          </div>
         </div>
 
         <div class="hero-grid">
@@ -425,11 +630,11 @@ export class UIManager {
               <button id="m-quick-play" class="btn btn-primary btn-span-2" style="padding:14px;font-size:16px">
                 ⚽ 빠른 경기 시작 (쉬는시간 5분 컷)
               </button>
+              <button id="m-multiplayer" class="btn btn-cyan btn-span-2">⚔️ 친구 이름으로 검색 & 대전 요청하기 (온라인)</button>
               <button id="m-team-lineup" class="btn">👕 팀 선택 & 교체 명단</button>
-              <button id="m-challenges" class="btn btn-gold">🏆 싱글 도전 모드 (4)</button>
-              <button id="m-multiplayer" class="btn btn-cyan">🌐 멀티플레이 WSS(443)</button>
+              <button id="m-challenges" class="btn btn-gold">🏆 싱글 도전 모드 (${SINGLE_CHALLENGES.length})</button>
               <button id="m-local-2p" class="btn">👥 로컬 2인 대전</button>
-              <button id="m-stats" class="btn btn-span-2 btn-ghost">📊 내 전적 · 라이벌 상대 전적 · 라야 선방 기록</button>
+              <button id="m-stats" class="btn btn-ghost">📊 전적 · 라이벌</button>
             </div>
           </div>
 
@@ -550,6 +755,7 @@ export class UIManager {
       this.clearModal();
       this.engine.startMatch(this.homeLineup, this.awayLineup, null);
     });
+    document.getElementById('m-edit-name')?.addEventListener('click', () => this.showNamePromptModal(true));
     document.getElementById('m-team-lineup')?.addEventListener('click', () => this.showTeamLineupModal('home', '26_27'));
     document.getElementById('m-challenges')?.addEventListener('click', () => this.showChallengesModal());
     document.getElementById('m-multiplayer')?.addEventListener('click', () => this.showMultiplayerModal());
@@ -670,8 +876,12 @@ export class UIManager {
       btn.addEventListener('click', () => {
         const team = getTeamById(btn.dataset.teamId!);
         const built = buildTeamLineup(team);
-        if (editingSide === 'home') this.homeLineup = built;
-        else this.awayLineup = built;
+        if (editingSide === 'home') {
+          this.homeLineup = built;
+          if (this.playerName) this.engine.net.updatePresence(this.playerName, built.team.id);
+        } else {
+          this.awayLineup = built;
+        }
         this.showTeamLineupModal(editingSide, categoryFilter, null);
       });
     });
@@ -890,7 +1100,7 @@ export class UIManager {
       this.engine.startMatch(this.homeLineup, this.awayLineup, this.engine.activeChallenge);
     });
     document.getElementById('p-menu')?.addEventListener('click', () => {
-      this.engine.net.disconnect();
+      this.engine.net.leaveMatch();
       this.engine.returnToMenu();
       this.showMainMenu();
     });
@@ -1000,6 +1210,7 @@ export class UIManager {
       this.showTeamLineupModal('home', this.homeLineup.team.category);
     });
     document.getElementById('sum-menu')?.addEventListener('click', () => {
+      this.engine.net.leaveMatch();
       this.engine.returnToMenu();
       this.showMainMenu();
     });
@@ -1063,38 +1274,77 @@ export class UIManager {
   }
 
   // =========================================================================
-  // MULTIPLAYER WSS(443) ROOM CODE + OFFLINE PWA FALLBACK
+  // MULTIPLAYER: NAME SEARCH + DIRECT CHALLENGE & CLASSIC WSS(443) ROOM CODE
   // =========================================================================
   showMultiplayerModal(): void {
+    this.activeModalKind = 'multiplayer';
     const net = this.engine.net;
     const defaultUrl = NetworkManager.getDefaultWsUrl();
+
+    if (!net.lobbyConnected && this.playerName) {
+      net.connectLobby(this.playerName, this.homeLineup.team.id, this.mpServerUrl || undefined);
+    }
 
     this.modalRoot.innerHTML = `
       <div class="modal-card compact">
         <div class="modal-header">
           <div>
-            <div class="modal-title">🌐 멀티플레이 — WSS(443) 룸 코드</div>
-            <div class="modal-subtitle">15Hz 핵심 이벤트 경량 동기화 · 고지연 시 유령 AI 자동 대행 · 오프라인 즉시 폴백</div>
+            <div class="modal-title">⚔️ 온라인 친구 대전 (WSS 443)</div>
+            <div class="modal-subtitle">내 이름: <b>${this.escapeHtml(this.playerName)}</b> · 15Hz 경량 동기화 · 고지연 시 유령 AI 대행</div>
           </div>
           <button id="mp-back" class="btn btn-sm btn-ghost">← 돌아가기</button>
         </div>
 
-        <div class="info-banner" id="mp-status-box" style="margin-bottom:12px">${this.mpStatusText}</div>
-
-        <div class="settings-grid" style="margin-bottom:12px">
-          <div class="setting-item">
-            <label>룸 코드 (친구와 같은 코드 입력)</label>
-            <input id="mp-room-code" type="text" maxlength="8" value="${this.mpRoomInput}" />
-          </div>
-          <div class="setting-item">
-            <label>WSS 서버 URL (기본 443 /ws)</label>
-            <input id="mp-server-url" type="text" placeholder="${defaultUrl}" value="${this.mpServerUrl}" />
-          </div>
+        <div class="tab-row">
+          <button id="mp-tab-friends" class="tab-btn ${this.mpActiveTab === 'friends' ? 'active' : ''}">
+            🔍 이름으로 검색 & 대전 요청
+          </button>
+          <button id="mp-tab-room" class="tab-btn ${this.mpActiveTab === 'room' ? 'active' : ''}">
+            🔑 룸 코드로 입장
+          </button>
         </div>
 
+        <div class="info-banner" id="mp-status-box" style="margin-bottom:12px">${this.escapeHtml(this.mpStatusText)}</div>
+
+        ${
+          this.mpActiveTab === 'friends'
+            ? `
+          <div style="display:flex;gap:8px;margin-bottom:8px">
+            <input
+              id="mp-search-input"
+              class="search-input"
+              type="text"
+              placeholder="🔍 친구 이름을 입력하세요 (예: 김민수)"
+              value="${this.escapeHtml(this.mpSearchQuery)}"
+              autocomplete="off"
+            />
+            <button id="mp-reconnect" class="btn btn-sm" title="서버 다시 연결">🔄</button>
+          </div>
+          <div id="mp-friend-list" class="friend-list"></div>
+          <div class="setting-item" style="margin-bottom:12px">
+            <label>WSS 서버 URL (기본값 사용 시 비워두세요: ${defaultUrl})</label>
+            <input id="mp-server-url" type="text" placeholder="${defaultUrl}" value="${this.escapeHtml(this.mpServerUrl)}" />
+          </div>
+        `
+            : `
+          <div class="settings-grid" style="margin-bottom:12px">
+            <div class="setting-item">
+              <label>룸 코드 (친구와 같은 코드 입력)</label>
+              <input id="mp-room-code" type="text" maxlength="8" value="${this.escapeHtml(this.mpRoomInput)}" />
+            </div>
+            <div class="setting-item">
+              <label>WSS 서버 URL (기본 443 /ws)</label>
+              <input id="mp-server-url" type="text" placeholder="${defaultUrl}" value="${this.escapeHtml(this.mpServerUrl)}" />
+            </div>
+          </div>
+          <div class="menu-actions" style="margin-bottom:10px">
+            <button id="mp-connect" class="btn btn-cyan">🔗 룸 입장 / 생성</button>
+            <button id="mp-start" class="btn btn-primary" ${net.status === 'connected' && net.role === 'host' ? '' : 'disabled style="opacity:0.45;cursor:not-allowed"'}>⚽ 멀티 경기 시작</button>
+          </div>
+        `
+        }
+
         <div class="menu-actions">
-          <button id="mp-connect" class="btn btn-cyan">🔗 룸 입장 / 생성</button>
-          <button id="mp-start" class="btn btn-primary" ${net.status === 'connected' && net.role === 'host' ? '' : 'disabled style="opacity:0.45;cursor:not-allowed"'}>⚽ 멀티 경기 시작</button>
           <button id="mp-fallback-single" class="btn btn-ghost">🤖 오프라인 싱글로 전환</button>
           <button id="mp-fallback-2p" class="btn btn-ghost">👥 로컬 2인 대전으로 전환</button>
         </div>
@@ -1114,51 +1364,146 @@ export class UIManager {
       }
     };
 
-    net.onStartMatch = (msg) => {
-      this.homeLineup = buildTeamLineup(getTeamById(msg.homeTeamId));
-      this.awayLineup = buildTeamLineup(getTeamById(msg.awayTeamId));
-      this.engine.settings.weather = msg.weather;
-      this.engine.settings.halfDurationSec = msg.halfSec;
-      this.clearModal();
-      this.engine.startMatch(this.homeLineup, this.awayLineup, null);
-    };
-
     document.getElementById('mp-back')?.addEventListener('click', () => {
-      net.disconnect();
+      net.cancelChallenge();
       this.showMainMenu();
     });
-
-    document.getElementById('mp-connect')?.addEventListener('click', () => {
-      const codeEl = document.getElementById('mp-room-code') as HTMLInputElement;
-      const urlEl = document.getElementById('mp-server-url') as HTMLInputElement;
-      this.mpRoomInput = codeEl.value.trim().toUpperCase() || 'GOAL';
-      this.mpServerUrl = urlEl.value.trim();
-      net.connect(this.mpRoomInput, this.homeLineup.team.id, this.mpServerUrl || undefined);
+    document.getElementById('mp-tab-friends')?.addEventListener('click', () => {
+      this.mpActiveTab = 'friends';
+      this.showMultiplayerModal();
+    });
+    document.getElementById('mp-tab-room')?.addEventListener('click', () => {
+      this.mpActiveTab = 'room';
+      this.showMultiplayerModal();
     });
 
-    document.getElementById('mp-start')?.addEventListener('click', () => {
-      if (net.status !== 'connected' || net.role !== 'host') return;
-      net.sendStartMatch(
-        this.homeLineup.team.id,
-        this.awayLineup.team.id,
-        this.engine.settings.weather,
-        this.engine.settings.halfDurationSec
-      );
-      this.clearModal();
-      this.engine.startMatch(this.homeLineup, this.awayLineup, null);
-    });
+    if (this.mpActiveTab === 'friends') {
+      const searchEl = document.getElementById('mp-search-input') as HTMLInputElement;
+      searchEl?.addEventListener('input', () => {
+        this.mpSearchQuery = searchEl.value;
+        this.refreshFriendListDOM();
+      });
+      document.getElementById('mp-reconnect')?.addEventListener('click', () => {
+        const urlEl = document.getElementById('mp-server-url') as HTMLInputElement;
+        this.mpServerUrl = urlEl?.value.trim() || '';
+        net.connectLobby(this.playerName, this.homeLineup.team.id, this.mpServerUrl || undefined);
+        this.mpStatusText = '서버에 다시 연결하는 중...';
+        const box = document.getElementById('mp-status-box');
+        if (box) box.textContent = this.mpStatusText;
+      });
+      this.refreshFriendListDOM();
+    } else {
+      document.getElementById('mp-connect')?.addEventListener('click', () => {
+        const codeEl = document.getElementById('mp-room-code') as HTMLInputElement;
+        const urlEl = document.getElementById('mp-server-url') as HTMLInputElement;
+        this.mpRoomInput = codeEl.value.trim().toUpperCase() || 'GOAL';
+        this.mpServerUrl = urlEl.value.trim();
+        net.connect(this.mpRoomInput, this.homeLineup.team.id, this.mpServerUrl || undefined);
+      });
+
+      document.getElementById('mp-start')?.addEventListener('click', () => {
+        if (net.status !== 'connected' || net.role !== 'host') return;
+        net.sendStartMatch(
+          this.homeLineup.team.id,
+          this.awayLineup.team.id,
+          this.engine.settings.weather,
+          this.engine.settings.halfDurationSec
+        );
+        this.clearModal();
+        this.engine.startMatch(this.homeLineup, this.awayLineup, null);
+      });
+    }
 
     document.getElementById('mp-fallback-single')?.addEventListener('click', () => {
-      net.disconnect();
+      net.leaveMatch();
       this.clearModal();
       this.engine.startMatch(this.homeLineup, this.awayLineup, null);
     });
     document.getElementById('mp-fallback-2p')?.addEventListener('click', () => {
-      net.disconnect();
+      net.leaveMatch();
       this.engine.settings.controlScheme = 'local_2p';
       this.engine.input.setScheme('local_2p');
       this.clearModal();
       this.engine.startMatch(this.homeLineup, this.awayLineup, null);
+    });
+  }
+
+  private refreshFriendListDOM(): void {
+    const listEl = document.getElementById('mp-friend-list');
+    if (!listEl) return;
+
+    const net = this.engine.net;
+    if (!net.lobbyConnected) {
+      listEl.innerHTML = `
+        <div class="friend-row" style="justify-content:center;color:#94a3b8;font-size:12px;padding:18px">
+          서버에 연결되지 않았습니다. 🔄 재연결을 누르거나 오프라인 모드를 이용하세요.
+        </div>
+      `;
+      return;
+    }
+
+    const q = this.mpSearchQuery.trim().toLowerCase();
+    const others = net.onlinePlayers.filter(
+      (p) => p.id !== net.myId && (!q || p.name.toLowerCase().includes(q))
+    );
+
+    if (others.length === 0) {
+      listEl.innerHTML = `
+        <div class="friend-row" style="justify-content:center;color:#94a3b8;font-size:12px;padding:18px;text-align:center">
+          ${
+            q
+              ? `'${this.escapeHtml(this.mpSearchQuery)}' 이름으로 접속 중인 친구가 없습니다.`
+              : `현재 대기 중인 다른 친구가 없습니다.<br/>친구가 접속해 이름을 입력하면 자동으로 목록에 표시됩니다! (현재 전체 접속: ${net.onlinePlayers.length}명)`
+          }
+        </div>
+      `;
+      return;
+    }
+
+    listEl.innerHTML = others
+      .map((p) => {
+        const team = getTeamById(p.teamId);
+        const isPendingToThis = net.pendingOutgoing?.targetName === p.name;
+        return `
+          <div class="friend-row">
+            <div class="friend-meta">
+              <div class="friend-name">
+                <span class="status-dot ${p.status === 'idle' ? 'status-idle' : 'status-busy'}"></span>
+                ${this.escapeHtml(p.name)}
+              </div>
+              <div class="friend-sub">
+                <span>${this.escapeHtml(team.name)}</span>
+                <span>·</span>
+                <span>${p.status === 'idle' ? '대전 가능' : '경기 중'}</span>
+              </div>
+            </div>
+            ${
+              isPendingToThis
+                ? `<button class="btn btn-sm btn-danger" data-cancel-ch="1">⏳ 요청 취소</button>`
+                : `<button class="btn btn-sm btn-cyan" data-challenge-target="${p.id}" ${p.status !== 'idle' ? 'disabled style="opacity:0.45"' : ''}>⚔️ 대전 요청하기</button>`
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll<HTMLButtonElement>('[data-challenge-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.challengeTarget!;
+        net.sendChallenge(
+          targetId,
+          this.homeLineup.team.id,
+          this.engine.settings.weather,
+          this.engine.settings.halfDurationSec
+        );
+      });
+    });
+
+    listEl.querySelectorAll<HTMLButtonElement>('[data-cancel-ch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        net.cancelChallenge();
+        this.refreshFriendListDOM();
+      });
     });
   }
 }

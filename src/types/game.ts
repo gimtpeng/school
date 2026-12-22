@@ -324,8 +324,67 @@ export interface CareerStats {
   rivalries: Record<string, RivalryRecord>;
 }
 
-// Compact Network Protocol (10-20Hz Event-Driven Sync)
+export interface OnlinePlayer {
+  id: string;
+  name: string;
+  teamId: string;
+  status: 'idle' | 'in_match';
+}
+
+export interface IncomingChallenge {
+  challengeId: string;
+  fromId: string;
+  fromName: string;
+  fromTeamId: string;
+  weather: WeatherPreset;
+  halfSec: number;
+}
+
+export interface AimReticleState {
+  visible: boolean;
+  x: number;
+  y: number;
+  z: number;
+  power: number; // 0..1 for color feedback
+}
+
+// Compact Network Protocol (10-20Hz Event-Driven Sync + Online Lobby Challenge)
 export type NetMessage =
+  | { t: 'REGISTER'; name: string; teamId: string }
+  | { t: 'REGISTERED'; myId: string; name: string; players: OnlinePlayer[] }
+  | { t: 'LOBBY_LIST'; players: OnlinePlayer[] }
+  | {
+      t: 'CHALLENGE_SEND';
+      targetId: string;
+      fromTeamId: string;
+      weather: WeatherPreset;
+      halfSec: number;
+    }
+  | {
+      t: 'CHALLENGE_RECEIVED';
+      challengeId: string;
+      fromId: string;
+      fromName: string;
+      fromTeamId: string;
+      weather: WeatherPreset;
+      halfSec: number;
+    }
+  | { t: 'CHALLENGE_RESPOND'; challengeId: string; accept: boolean; responderTeamId: string }
+  | { t: 'CHALLENGE_CANCEL'; challengeId: string }
+  | {
+      t: 'CHALLENGE_RESULT';
+      challengeId: string;
+      status: 'sent' | 'accepted' | 'declined' | 'cancelled' | 'busy' | 'offline';
+      message?: string;
+      room?: string;
+      role?: 'host' | 'guest';
+      homeTeamId?: string;
+      awayTeamId?: string;
+      opponentName?: string;
+      weather?: WeatherPreset;
+      halfSec?: number;
+    }
+  | { t: 'LEAVE_MATCH' }
   | { t: 'JOIN'; room: string; teamId: string; name: string }
   | { t: 'ROOM_STATE'; room: string; role: 'host' | 'guest'; peers: number; hostTeamId?: string; guestTeamId?: string }
   | { t: 'START_MATCH'; homeTeamId: string; awayTeamId: string; weather: WeatherPreset; halfSec: number }

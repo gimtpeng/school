@@ -196,11 +196,11 @@ export class InputManager {
   private stepCharge(tracker: ChargeTracker, down: boolean, dt: number): { released: boolean; power: number } {
     if (down) {
       tracker.holding = true;
-      tracker.power = Math.min(1, tracker.power + dt * 1.45);
+      tracker.power = Math.min(1, tracker.power + dt * 1.9);
       return { released: false, power: tracker.power };
     }
     if (tracker.holding) {
-      const pwr = Math.max(0.28, tracker.power);
+      const pwr = Math.max(0.4, tracker.power);
       tracker.holding = false;
       tracker.power = 0;
       return { released: true, power: pwr };
