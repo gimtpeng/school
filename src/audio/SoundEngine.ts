@@ -45,22 +45,37 @@ export class SoundEngine {
   playKick(power = 0.6): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const vol = this.getVolume() * (0.45 + power * 0.55);
+    const vol = this.getVolume() * (0.5 + power * 0.6);
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(165 + power * 70, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    osc.type = power > 0.65 ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(175 + power * 85, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.14);
 
-    gain.gain.setValueAtTime(vol * 0.6, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    gain.gain.setValueAtTime(vol * 0.72, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.13);
+    osc.stop(now + 0.16);
+
+    // Extra deep cannon sub-boom on power shots!
+    if (power > 0.6) {
+      const sub = ctx.createOscillator();
+      const sGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(98, now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 0.22);
+      sGain.gain.setValueAtTime(vol * 0.65, now);
+      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      sub.connect(sGain);
+      sGain.connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.25);
+    }
   }
 
   playWhistle(style: 'short' | 'long' | 'double' | 'fulltime' = 'short'): void {

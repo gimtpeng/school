@@ -25,9 +25,13 @@ import type {
   RefereeSim,
   ReplayContext,
   TeamRoster,
+  TeamSide,
   Vec3,
   WeatherPreset
 } from '../types/game';
+
+const AIM_CURVE_POINTS = 24;
+export type FreeKickCameraPreset = 'shoulder' | 'high_tactical' | 'side_broadcast';
 import { InstancedPlayers } from './InstancedPlayers';
 import { StadiumLOD } from './StadiumLOD';
 
@@ -72,6 +76,7 @@ export class SceneRenderer {
   private impactZoomTimer = 0;
   private shakeTimer = 0;
   private shakeStrength = 0;
+  private fkCameraPreset: FreeKickCameraPreset = 'shoulder';
 
   // FPS Auto-LOD tracking (<30fps -> Static Blocking!)
   private qualityMode: QualityMode = 'auto';
@@ -242,17 +247,16 @@ export class SceneRenderer {
     this.aimReticleGroup.add(this.aimOuterRing, this.aimInnerDot, crossH, crossV);
     this.aimReticleGroup.visible = false;
 
-    // 3D Glowing Aiming Laser Beam from ball to reticle!
-    this.aimBeamGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0.3, 0),
-      new THREE.Vector3(10, 1.2, 0)
-    ]);
+    // 3D Glowing Curved Aiming Trajectory Beam (24 points: straight on PK, banana-curl arc over wall on FK!)
+    const initPts: THREE.Vector3[] = [];
+    for (let i = 0; i < AIM_CURVE_POINTS; i++) initPts.push(new THREE.Vector3(0, 0.3, 0));
+    this.aimBeamGeo = new THREE.BufferGeometry().setFromPoints(initPts);
     this.aimBeamLine = new THREE.Line(
       this.aimBeamGeo,
       new THREE.LineBasicMaterial({
         color: 0xfacc15,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         depthTest: false,
         depthWrite: false
       })
@@ -511,6 +515,16 @@ export class SceneRenderer {
     this.shakeStrength = strength;
   }
 
+  cycleFreeKickCamera(): FreeKickCameraPreset {
+    const order: FreeKickCameraPreset[] = ['shoulder', 'high_tactical', 'side_broadcast'];
+    this.fkCameraPreset = order[(order.indexOf(this.fkCameraPreset) + 1) % order.length];
+    return this.fkCameraPreset;
+  }
+
+  getFreeKickCamera(): FreeKickCameraPreset {
+    return this.fkCameraPreset;
+  }
+
   applyTeamColors(players: PlayerSim[], home: TeamRoster, away: TeamRoster): void {
     this.instancedPlayers.applyTeamColors(players, home, away);
   }
@@ -534,7 +548,8 @@ export class SceneRenderer {
     activeAwayId: string | null,
     showAwayRing: boolean,
     replay: ReplayContext | null,
-    aimReticle?: AimReticleState
+    aimReticle?: AimReticleState,
+    setPieceTeam: TeamSide = 'home'
   ): void {
     // Track FPS & <30fps Automatic LOD switch
     this.fpsAccumTime += dt;
@@ -679,11 +694,21 @@ export class SceneRenderer {
             : 0x22c55e;
       (this.aimOuterRing.material as THREE.MeshBasicMaterial).color.setHex(col);
 
-      // Update glowing beam from ball spot -> 3D reticle!
+      // Update 24-point glowing trajectory (curved arc over wall on FK, direct laser on PK!)
       this.aimBeamLine.visible = true;
       const posAttr = this.aimBeamGeo.getAttribute('position') as THREE.BufferAttribute;
-      posAttr.setXYZ(0, targetBallX, Math.max(0.3, targetBallY), targetBallZ);
-      posAttr.setXYZ(1, aimReticle.x, aimReticle.y, aimReticle.z);
+      const isFk = phase === 'free_kick' || phase === 'indirect_free_kick';
+      const arcLift = isFk ? (aimReticle.power > 0 && aimReticle.power < 0.42 ? 0.35 : 2.55) : 0.25;
+      const curlSign = -Math.sign(aimReticle.z || 1);
+      const lateralCurl = isFk ? curlSign * 1.45 : 0;
+
+      for (let i = 0; i < AIM_CURVE_POINTS; i++) {
+        const u = i / (AIM_CURVE_POINTS - 1);
+        const px = targetBallX + (aimReticle.x - targetBallX) * u;
+        const py = Math.max(0.3, targetBallY) + (aimReticle.y - Math.max(0.3, targetBallY)) * u + Math.sin(u * Math.PI) * arcLift;
+        const pz = targetBallZ + (aimReticle.z - targetBallZ) * u + Math.sin(u * Math.PI) * lateralCurl;
+        posAttr.setXYZ(i, px, py, pz);
+      }
       posAttr.needsUpdate = true;
       (this.aimBeamLine.material as THREE.LineBasicMaterial).color.setHex(col);
     } else {
@@ -692,7 +717,7 @@ export class SceneRenderer {
     }
 
     // Update Camera
-    this.updateCamera(dt, elapsed, phase, { x: targetBallX, y: targetBallY, z: targetBallZ }, replay);
+    this.updateCamera(dt, elapsed, phase, { x: targetBallX, y: targetBallY, z: targetBallZ }, replay, setPieceTeam);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -701,7 +726,8 @@ export class SceneRenderer {
     elapsed: number,
     phase: MatchPhase,
     ballPos: Vec3,
-    replay: ReplayContext | null
+    replay: ReplayContext | null,
+    setPieceTeam: TeamSide
   ): void {
     let desiredX = ballPos.x * 0.86;
     let desiredY = 23.5;
@@ -738,22 +764,51 @@ export class SceneRenderer {
       lookZ = ballPos.z;
     } else if (phase === 'penalty_kick') {
       // Crystal-clear centered behind-the-ball PK camera looking straight into goal!
-      const attackDir = ballPos.x >= 0 ? 1 : -1;
+      const attackDir = setPieceTeam === 'home' ? 1 : -1;
       desiredX = ballPos.x - attackDir * 10.6;
-      desiredY = 4.3;
+      desiredY = 4.2;
       desiredZ = 0;
       lookX = attackDir * HALF_LENGTH;
       lookY = 1.35;
       lookZ = 0;
     } else if (phase === 'free_kick' || phase === 'indirect_free_kick') {
-      // Dramatic behind-the-ball set piece camera facing the goal
-      const attackDir = ballPos.x >= 0 ? 1 : -1;
-      desiredX = ballPos.x - attackDir * 13.0;
-      desiredY = 5.8;
-      desiredZ = ballPos.z * 0.9;
-      lookX = attackDir * HALF_LENGTH;
-      lookY = 1.4;
-      lookZ = 0;
+      // Redesigned FIFA-broadcast Free Kick camera aligned strictly along Ball -> Target Goal vector!
+      const attackDir = setPieceTeam === 'home' ? 1 : -1;
+      const goalX = attackDir * HALF_LENGTH;
+      const gx = goalX - ballPos.x;
+      const gz = 0 - ballPos.z;
+      const gDist = Math.max(1, Math.hypot(gx, gz));
+      const ux = gx / gDist;
+      const uz = gz / gDist;
+      // Right-hand side offset perpendicular to Ball->Goal so kicker frames cleanly on left foreground
+      const sideX = -uz;
+      const sideZ = ux;
+
+      if (this.fkCameraPreset === 'shoulder') {
+        // Low dramatic over-the-shoulder kicker view (sees ball, spray, jumping wall & curved trajectory!)
+        desiredX = ballPos.x - ux * 6.9 + sideX * 1.15;
+        desiredY = 2.45;
+        desiredZ = ballPos.z - uz * 6.9 + sideZ * 1.15;
+        lookX = goalX;
+        lookY = 1.45;
+        lookZ = 0;
+      } else if (this.fkCameraPreset === 'high_tactical') {
+        // Elevated tactical view showing full box runners & wall gap
+        desiredX = ballPos.x - ux * 11.5;
+        desiredY = 8.4;
+        desiredZ = ballPos.z - uz * 11.5;
+        lookX = goalX - ux * 3.5;
+        lookY = 1.2;
+        lookZ = 0;
+      } else {
+        // Classic broadcast side angle
+        desiredX = (ballPos.x + goalX) * 0.5;
+        desiredY = 15.5;
+        desiredZ = ballPos.z * 0.5 + 23.0;
+        lookX = (ballPos.x + goalX) * 0.55;
+        lookY = 1.1;
+        lookZ = 0;
+      }
     }
 
     // 0.1s Impact Zoom-In on D Power Shots / Deadball Free Kicks
@@ -763,7 +818,12 @@ export class SceneRenderer {
       desiredZ = lookZ + (desiredZ - lookZ) * 0.76;
     }
 
-    const lerpRate = phase === 'penalty_kick' ? 14.0 : phase === 'menu' ? 2.5 : 6.5;
+    const lerpRate =
+      phase === 'penalty_kick' || phase === 'free_kick' || phase === 'indirect_free_kick'
+        ? 13.0
+        : phase === 'menu'
+          ? 2.5
+          : 6.5;
     const t = Math.min(1, dt * lerpRate);
     this.camPos.x += (desiredX - this.camPos.x) * t;
     this.camPos.y += (desiredY - this.camPos.y) * t;

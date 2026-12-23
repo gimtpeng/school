@@ -87,9 +87,9 @@ export function stepBallPhysics(
     return result;
   }
 
-  // Sub-step fast cannonball rockets (up to 95 m/s) at 4x rate (240Hz) so zero tunneling ever occurs!
+  // Sub-step super cannonball rockets (up to 110 m/s) at 6x rate (360Hz) so zero tunneling ever occurs!
   const speed3D = Math.hypot(ball.vx, ball.vy, ball.vz);
-  const subSteps = speed3D > 24 ? 4 : 1;
+  const subSteps = speed3D > 20 ? 6 : 1;
   const subDt = dt / subSteps;
   const groundFriction = Math.pow(weather === 'rain' ? BALL_RAIN_FRICTION : BALL_GROUND_FRICTION, 1 / subSteps);
   const airDrag = Math.pow(BALL_AIR_DRAG, 1 / subSteps);

@@ -9,13 +9,27 @@ import { UIManager } from './ui/UIManager';
 import type { MatchSettings } from './types/game';
 
 function registerPWA(): void {
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
-        // Ignore in unsupported contexts
-      });
-    });
+  if (!('serviceWorker' in navigator)) return;
+
+  // In Vite dev mode, actively unregister any old Service Worker & clear stale caches
+  // so updated physics/UI code always loads immediately on refresh!
+  if (import.meta.env.DEV) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((r) => r.unregister().catch(() => {}));
+    }).catch(() => {});
+    if ('caches' in window) {
+      caches.keys().then((keys) => {
+        keys.forEach((k) => caches.delete(k).catch(() => {}));
+      }).catch(() => {});
+    }
+    return;
   }
+
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {
+      // Ignore in unsupported contexts
+    });
+  });
 }
 
 function bootstrap(): void {

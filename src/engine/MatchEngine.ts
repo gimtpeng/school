@@ -289,7 +289,8 @@ export class MatchEngine {
         this.activeAwayId,
         showAwayRing,
         this.activeReplay,
-        aimReticle
+        aimReticle,
+        this.setPieceTeam
       );
 
       this.hudThrottle += rawDt;
@@ -1432,8 +1433,8 @@ export class MatchEngine {
     const dx = goalX - this.ball.x;
     const dz = targetZ - this.ball.z;
     const distXZ = Math.max(4, Math.hypot(dx, dz));
-    // Cannonball Penalty Kick (56 ~ 80 m/s laser right into the 3D reticle!)
-    const speedXZ = 56.0 + power * 24.0;
+    // Super Cannonball Penalty Kick (62 ~ 90 m/s laser right into the 3D reticle!)
+    const speedXZ = 62.0 + power * 28.0;
     const flightTime = distXZ / speedXZ;
     const vy = Math.max(0.3, (targetY - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
 
@@ -1472,7 +1473,7 @@ export class MatchEngine {
     const dist = Math.max(4, Math.hypot(dx, dz));
 
     const lowDriven = power < 0.42;
-    const speed = lowDriven ? 54.0 : 52.0 + power * 24.0;
+    const speed = lowDriven ? 60.0 : 58.0 + power * 28.0;
     const flightTime = dist / speed;
     const wallClearHeight = lowDriven ? 0.4 : Math.max(this.setPieceAimY, 1.45 + (dist / 26) * 0.65);
     const vy = lowDriven
@@ -2041,13 +2042,13 @@ export class MatchEngine {
     const errAngle = (Math.random() - 0.5) * (skillErr + overpaceErr);
 
     const angle = Math.atan2(dz, dx) + errAngle;
-    // MASSIVE CANNONBALL ROCKET SHOOTING POWER (58 m/s quick tap -> 90~96 m/s thunderbolt!!)
-    const shootAttrBoost = (kicker.data.shooting - 75) * 0.24;
-    const speed = 58.0 + power * 30.0 + shootAttrBoost;
-    const flightT = Math.min(0.85, dist / speed);
-    const targetH = Math.min(GOAL_HEIGHT - 0.20, 0.40 + power * 1.88);
-    const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.10, flightT);
-    const vy = Math.min(11.5, Math.max(1.2, ballisticVy + (kicker.overpace ? Math.random() * 1.0 : 0)));
+    // SUPER CANNONBALL ROCKET SHOOTING POWER (64 m/s quick tap -> 100~106 m/s thunderbolt!!)
+    const shootAttrBoost = (kicker.data.shooting - 75) * 0.28;
+    const speed = 64.0 + power * 36.0 + shootAttrBoost;
+    const flightT = Math.min(0.75, dist / speed);
+    const targetH = Math.min(GOAL_HEIGHT - 0.18, 0.38 + power * 1.92);
+    const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.08, flightT);
+    const vy = Math.min(12.0, Math.max(1.0, ballisticVy + (kicker.overpace ? Math.random() * 0.9 : 0)));
 
     // Preserve Q+A combo window if shooter volleys/finishes right after a Q+A cross!
     const inheritedQA = this.ball.lastKickWasQA && this.elapsed - this.ball.lastTouchTime < 2.4;

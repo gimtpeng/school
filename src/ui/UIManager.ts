@@ -123,16 +123,29 @@ export class UIManager {
       });
     });
 
-    // Free kick wall Jump/Crouch mind-game toggle buttons
-    document.querySelectorAll<HTMLButtonElement>('#wall-bar .sp-btn').forEach((btn) => {
+    // Free kick wall Jump/Crouch mind-game toggle buttons + Camera angle switcher
+    document.querySelectorAll<HTMLButtonElement>('#wall-bar .sp-btn[data-wall]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const action = btn.dataset.wall as WallAction | undefined;
         if (action) {
           this.engine.setWallAction(action);
-          document.querySelectorAll('#wall-bar .sp-btn').forEach((b) => b.classList.remove('active'));
+          document.querySelectorAll('#wall-bar .sp-btn[data-wall]').forEach((b) => b.classList.remove('active'));
           btn.classList.add('active');
+          btn.blur();
         }
       });
+    });
+
+    document.getElementById('btn-fk-cam')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const preset = this.engine.renderer.cycleFreeKickCamera();
+      btn.textContent =
+        preset === 'shoulder'
+          ? '🎥 시점: 숄더뷰'
+          : preset === 'high_tactical'
+            ? '🎥 시점: 전술 탑뷰'
+            : '🎥 시점: 중계뷰';
+      btn.blur();
     });
 
     // Penalty Kick Interactive 2D Goal Aim Pad (click OR drag anywhere!) + Quick Corner buttons
@@ -647,7 +660,7 @@ export class UIManager {
       <div class="modal-card">
         <div class="modal-header">
           <div>
-            <div class="modal-title">⚽ 3D Soccer League 11v11</div>
+            <div class="modal-title">⚽ 3D Soccer League 11v11 <span class="util-badge" style="color:#4ade80;border-color:#22c55e">v23</span></div>
             <div class="modal-subtitle">학교 디벗 60fps 로우폴리 3D 축구 · PWA 오프라인 지원 · 26/27 & 2010~2026 WB 로스터</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
