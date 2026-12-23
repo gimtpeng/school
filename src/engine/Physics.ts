@@ -96,8 +96,8 @@ export function stepBallPhysics(
   const spinDecay = Math.pow(0.985, 1 / subSteps);
 
   for (let step = 0; step < subSteps; step++) {
-    // Gravity & Magnus curve spin
-    ball.vy -= GRAVITY * subDt;
+    // Gravity + Magnus Topspin Dip (ball.spinX dips curled free kicks cleanly over the wall & under the crossbar!)
+    ball.vy -= (GRAVITY + Math.max(0, ball.spinX)) * subDt;
     if (Math.abs(ball.spinY) > 0.01) {
       const speedXZ = Math.hypot(ball.vx, ball.vz);
       if (speedXZ > 1.0) {
@@ -118,6 +118,7 @@ export function stepBallPhysics(
     // Ground bounce & friction (Rain increases rolling resistance!)
     if (ball.y <= BALL_RADIUS) {
       ball.y = BALL_RADIUS;
+      ball.spinX = 0;
       if (ball.vy < -1.3) {
         ball.vy = -ball.vy * BALL_BOUNCE;
       } else {

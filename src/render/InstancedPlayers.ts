@@ -292,14 +292,14 @@ export class InstancedPlayers {
       rightArmOut = Math.max(rightArmOut, 0.35);
     }
 
-    // Slide tackle
+    // Controlled low tackle lunge (stays cleanly grounded on position without snapping backwards)
     if (tackleTimer > 0) {
-      bodyY = 0.22;
-      bodyPitch = 1.05; // lean back sliding legs forward
-      rightLegSwing = 0.75;
-      leftLegSwing = -0.35;
-      leftArmOut = 0.85;
-      rightArmOut = 0.85;
+      bodyY = 0.14;
+      bodyPitch = 0.62;
+      rightLegSwing = 0.85;
+      leftLegSwing = -0.3;
+      leftArmOut = 0.65;
+      rightArmOut = 0.65;
     }
 
     // Goalkeeper dramatic airborne full-stretch Superman dive!

@@ -7,6 +7,7 @@ import type { AudioMode } from '../types/game';
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private mode: AudioMode = 'normal';
+  private lastWhistleAt = 0;
 
   setMode(mode: AudioMode): void {
     this.mode = mode;
@@ -79,6 +80,9 @@ export class SoundEngine {
   }
 
   playWhistle(style: 'short' | 'long' | 'double' | 'fulltime' = 'short'): void {
+    const nowMs = performance.now();
+    if (nowMs - this.lastWhistleAt < 280) return;
+    this.lastWhistleAt = nowMs;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const vol = this.getVolume() * 0.32;

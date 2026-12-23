@@ -660,7 +660,7 @@ export class UIManager {
       <div class="modal-card">
         <div class="modal-header">
           <div>
-            <div class="modal-title">⚽ 3D Soccer League 11v11 <span class="util-badge" style="color:#4ade80;border-color:#22c55e">v23</span></div>
+            <div class="modal-title">⚽ 3D Soccer League 11v11 <span class="util-badge" style="color:#4ade80;border-color:#22c55e">v24</span></div>
             <div class="modal-subtitle">학교 디벗 60fps 로우폴리 3D 축구 · PWA 오프라인 지원 · 26/27 & 2010~2026 WB 로스터</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">

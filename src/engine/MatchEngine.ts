@@ -532,6 +532,19 @@ export class MatchEngine {
     const oppGoalX = dir * HALF_LENGTH;
     this.fkDistanceMeters = Math.hypot(oppGoalX - this.setPieceSpot.x, -this.setPieceSpot.z);
 
+    // Reset every player's tackle/dive/stun state & clear non-wall defenders 9.5m away from the ball!
+    for (const p of this.players) {
+      if (p.sentOff) continue;
+      p.tackleTimer = 0;
+      p.stunTimer = 0;
+      p.diveTimer = 0;
+      p.y = 0;
+      p.vx = 0;
+      p.vz = 0;
+      p.wallJumpY = 0;
+      p.wallCrouch = false;
+    }
+
     // Pick best DEADBALL specialist on kicking team
     const candidates = this.players.filter((p) => p.team === team && !p.sentOff && p.slotIndex > 0);
     candidates.sort((a, b) => {
@@ -581,6 +594,25 @@ export class MatchEngine {
       w.wallCrouch = false;
       w.facing = Math.atan2(this.setPieceSpot.z - w.z, this.setPieceSpot.x - w.x);
       this.setPieceWallPlayerIds.push(w.id);
+    }
+
+    // Move all non-wall defenders (including the tackler who committed the foul!) cleanly out of the 9.5m free-kick zone!
+    const wallSet = new Set(this.setPieceWallPlayerIds);
+    for (const d of defenders) {
+      if (wallSet.has(d.id)) continue;
+      const dToBall = Math.hypot(d.x - this.setPieceSpot.x, d.z - this.setPieceSpot.z);
+      if (dToBall < 10.0) {
+        const defLineup = defTeam === 'home' ? this.homeLineup : this.awayLineup;
+        const base = this.ai.getFormationCoords(d.slotIndex, defLineup.team.formation, defTeam);
+        // Place cleanly toward own goal / formation, guaranteed >= 10m away from ball
+        d.x = Math.max(-HALF_LENGTH + 5, Math.min(HALF_LENGTH - 5, base.x * 0.65 + oppGoalX * 0.25));
+        d.z = Math.max(-HALF_WIDTH + 4, Math.min(HALF_WIDTH - 4, base.z));
+        if (Math.hypot(d.x - this.setPieceSpot.x, d.z - this.setPieceSpot.z) < 10.0) {
+          d.x = this.setPieceSpot.x + ux * 11.5;
+          d.z = Math.max(-HALF_WIDTH + 4, Math.min(HALF_WIDTH - 4, this.setPieceSpot.z + (d.slotIndex % 2 === 0 ? 6.5 : -6.5)));
+        }
+      }
+      d.facing = Math.atan2(this.setPieceSpot.z - d.z, this.setPieceSpot.x - d.x);
     }
 
     // AI picks smart wall mind-game stance if defending
@@ -877,6 +909,8 @@ export class MatchEngine {
     if (this.phase !== 'halftime') return;
     this.half = 2;
     this.clockSec = 0;
+    this.accumulator = 0;
+    this.paused = false;
     this.inAddedTime = false;
     this.addedTimeLimitSec = 0;
     this.addedTimeDisplayMin = 0;
@@ -1060,8 +1094,11 @@ export class MatchEngine {
       awayInput = null;
     }
 
-    // Step Match Clock (only during active play or set pieces)
-    this.stepMatchClock(dt);
+    // Step Match Clock — IMMEDIATELY stop fixedUpdate if halftime or fulltime triggered!
+    if (this.stepMatchClock(dt)) {
+      this.accumulator = 0;
+      return;
+    }
 
     // Handle Set Piece Phases (Kickoff, Free Kick, Corner, Penalty, Throw-in, Goal Kick)
     if (this.phase !== 'playing') {
@@ -1206,7 +1243,11 @@ export class MatchEngine {
     return this.settings.halfDurationSec;
   }
 
-  private stepMatchClock(dt: number): void {
+  private stepMatchClock(dt: number): boolean {
+    if (this.phase === 'halftime' || this.phase === 'fulltime' || this.phase === 'menu') {
+      return true;
+    }
+
     this.clockSec += dt;
     const limit = this.getHalfLimitSec();
 
@@ -1232,13 +1273,16 @@ export class MatchEngine {
 
     if (this.inAddedTime && this.clockSec >= this.addedTimeLimitSec) {
       if (this.half === 1 && !this.activeChallenge) {
-        this.sound.playWhistle('double');
+        this.sound.playWhistle('short'); // Crisp single halftime whistle (never repeats!)
         this.setPhase('halftime');
         this.callbacks.onHalftime(this.stats);
+        return true;
       } else {
         this.concludeMatch();
+        return true;
       }
     }
+    return false;
   }
 
   private concludeMatch(): void {
@@ -1276,6 +1320,19 @@ export class MatchEngine {
     homeInput: InputState | null,
     awayInput: InputState | null
   ): void {
+    // Strictly guard: ONLY handle actual set-piece phases (never overwrite halftime/fulltime/menu!)
+    if (
+      this.phase !== 'kickoff' &&
+      this.phase !== 'corner_kick' &&
+      this.phase !== 'free_kick' &&
+      this.phase !== 'indirect_free_kick' &&
+      this.phase !== 'penalty_kick' &&
+      this.phase !== 'throw_in' &&
+      this.phase !== 'goal_kick'
+    ) {
+      return;
+    }
+
     const team = this.phase === 'kickoff' ? this.kickoffTeam : this.setPieceTeam;
     const inp = team === 'home' ? homeInput : awayInput;
     const kicker = this.players.find((p) => p.id === this.ball.ownerId);
@@ -1472,19 +1529,28 @@ export class MatchEngine {
     const dz = targetZ - this.ball.z;
     const dist = Math.max(4, Math.hypot(dx, dz));
 
-    const lowDriven = power < 0.42;
-    const speed = lowDriven ? 60.0 : 58.0 + power * 28.0;
+    // Only ultra-light tap (<0.34) drives a sneaky low daisy-cutter under a jumping wall;
+    // normal & charged free kicks loft HIGH over the wall (y ~ 2.55m at 9.15m) and DIP with topspin into the corner!
+    const lowDriven = power < 0.34;
+    const speed = lowDriven ? 56.0 : 33.0 + power * 11.5;
     const flightTime = dist / speed;
-    const wallClearHeight = lowDriven ? 0.4 : Math.max(this.setPieceAimY, 1.45 + (dist / 26) * 0.65);
-    const vy = lowDriven
-      ? 1.0
-      : Math.max(4.4, (wallClearHeight - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
-    const spinY = -Math.sign(targetZ || 1) * (kicker.data.traits?.includes('DEADBALL') ? 3.5 : 2.4);
+    const topspinDip = lowDriven ? 0 : 17.5; // Magnus topspin dip brings ball sharply down under the crossbar!
+    const gEff = GRAVITY + topspinDip;
+    const targetY = lowDriven ? 0.36 : Math.max(1.15, Math.min(GOAL_HEIGHT - 0.25, this.setPieceAimY));
+
+    // Ensure ball clears a standing 1.85m wall cleanly when lifted!
+    const rawVy = (targetY - BALL_RADIUS + 0.5 * gEff * flightTime * flightTime) / flightTime;
+    const wallDist = Math.min(9.15, dist * 0.55);
+    const tWall = wallDist / speed;
+    const minVyToClearStandingWall = (2.38 - BALL_RADIUS + 0.5 * gEff * tWall * tWall) / Math.max(0.12, tWall);
+    const vy = lowDriven ? 0.65 : Math.max(rawVy, minVyToClearStandingWall);
+    const spinY = -Math.sign(targetZ || 1) * (kicker.data.traits?.includes('DEADBALL') ? 3.4 : 2.2);
 
     this.kickBall(kicker, (dx / dist) * speed, vy, (dz / dist) * speed, {
       intentionalPass: false,
       isQA: false,
       isDeadball: true,
+      spinX: topspinDip,
       spinY
     });
 
@@ -1495,7 +1561,7 @@ export class MatchEngine {
     if (kicker.team === 'home') this.stats.homeShots += 1;
     else this.stats.awayShots += 1;
 
-    this.renderer.triggerImpactEffect(0.76);
+    this.renderer.triggerImpactEffect(0.72);
     this.setPhase('playing');
     this.callbacks.onHint(null);
   }
@@ -1701,9 +1767,12 @@ export class MatchEngine {
       const hasBall = this.ball.ownerId === p.id;
       const moveLen = Math.hypot(mx, mz);
       if (p.tackleTimer > 0) {
-        // Slide momentum
-        p.x += Math.cos(p.facing) * 9.5 * dt;
-        p.z += Math.sin(p.facing) * 9.5 * dt;
+        // Short, controlled decelerating lunge (~0.65m total) so tackler stays cleanly in position!
+        const lungeFrac = p.tackleTimer / 0.24;
+        p.vx = Math.cos(p.facing) * 5.2 * lungeFrac;
+        p.vz = Math.sin(p.facing) * 5.2 * lungeFrac;
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
       } else if (moveLen > 0.05) {
         const speed = this.ai.getPlayerMoveSpeed(p, sprint, hasBall);
         const nx = mx / moveLen;
@@ -1819,6 +1888,7 @@ export class MatchEngine {
       intentionalPass: boolean;
       isQA: boolean;
       isDeadball: boolean;
+      spinX?: number;
       spinY?: number;
     }
   ): void {
@@ -1826,6 +1896,7 @@ export class MatchEngine {
     this.ball.vx = vx;
     this.ball.vy = vy;
     this.ball.vz = vz;
+    this.ball.spinX = opts.spinX ?? 0;
     this.ball.spinY = opts.spinY ?? 0;
     this.ball.lastTouchTeam = kicker.team;
     this.ball.lastTouchPlayerId = kicker.id;
@@ -2073,14 +2144,19 @@ export class MatchEngine {
   }
 
   private performTackle(tackler: PlayerSim): void {
-    tackler.tackleTimer = 0.42;
+    // Orient tackler cleanly toward the ball/opponent before lunging so they never slide off sideways!
+    const distToBall = Math.hypot(this.ball.x - tackler.x, this.ball.z - tackler.z);
+    if (distToBall > 0.15) {
+      tackler.facing = Math.atan2(this.ball.z - tackler.z, this.ball.x - tackler.x);
+    }
+    tackler.tackleTimer = 0.24;
     this.sound.playKick(0.32);
 
     const owner = this.players.find((p) => p.id === this.ball.ownerId);
     if (!owner || owner.team === tackler.team) return;
 
     const dist = Math.hypot(owner.x - tackler.x, owner.z - tackler.z);
-    if (dist > 2.35) return;
+    if (dist > 2.45) return;
 
     // Overpace physical duel: fatigued ball carriers get muscled off much more easily!
     const tacklerStr = tackler.data.defending + tackler.data.physical * 0.6;
@@ -2092,7 +2168,8 @@ export class MatchEngine {
     const fromBehind = dotFacing > 0.55;
 
     if (Math.random() < winRatio + (owner.overpace ? 0.22 : 0.08) && !fromBehind) {
-      // Clean dispossession!
+      // Clean dispossession — stop sliding immediately so tackler stays right on their feet with the ball!
+      tackler.tackleTimer = 0;
       this.ball.ownerId = tackler.id;
       this.ball.lastTouchTeam = tackler.team;
       this.ball.lastTouchPlayerId = tackler.id;
