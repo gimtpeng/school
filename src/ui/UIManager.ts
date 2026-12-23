@@ -135,7 +135,37 @@ export class UIManager {
       });
     });
 
-    // Penalty Kick Quick-Corner Preset & Shoot buttons
+    // Penalty Kick Interactive 2D Goal Aim Pad (click OR drag anywhere!) + Quick Corner buttons
+    const pkPad = document.getElementById('pk-goal-pad');
+    if (pkPad) {
+      let draggingPad = false;
+      const aimFromPointer = (clientX: number, clientY: number) => {
+        const rect = pkPad.getBoundingClientRect();
+        const fx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+        const fy = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / Math.max(1, rect.height)));
+        const xNorm = fx * 2 - 1; // -1 left .. +1 right
+        const heightY = 0.30 + fy * 1.94;
+        this.engine.setPenaltyPreset(xNorm, heightY);
+        this.syncPkPadDot();
+      };
+      pkPad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        draggingPad = true;
+        pkPad.setPointerCapture(e.pointerId);
+        aimFromPointer(e.clientX, e.clientY);
+      });
+      pkPad.addEventListener('pointermove', (e) => {
+        if (!draggingPad) return;
+        e.preventDefault();
+        aimFromPointer(e.clientX, e.clientY);
+      });
+      const stopDrag = () => {
+        draggingPad = false;
+      };
+      pkPad.addEventListener('pointerup', stopDrag);
+      pkPad.addEventListener('pointercancel', stopDrag);
+    }
+
     document.querySelectorAll<HTMLButtonElement>('#pk-bar [data-pk-x]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const x = Number(btn.dataset.pkX);
@@ -143,11 +173,24 @@ export class UIManager {
         this.engine.setPenaltyPreset(x, y);
         document.querySelectorAll('#pk-bar [data-pk-x]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
+        btn.blur();
+        this.syncPkPadDot();
       });
     });
-    document.getElementById('btn-pk-fire')?.addEventListener('click', () => {
-      this.engine.firePenaltyNow(0.8);
+    document.getElementById('btn-pk-fire')?.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.engine.firePenaltyNow(0.86);
     });
+  }
+
+  private syncPkPadDot(): void {
+    const dot = document.getElementById('pk-pad-dot');
+    if (!dot) return;
+    const { xNorm, yNorm } = this.engine.getPenaltyAimNormalized();
+    const leftPct = Math.max(4, Math.min(96, ((xNorm + 1) / 2) * 100));
+    const topPct = Math.max(6, Math.min(94, (1 - yNorm) * 100));
+    dot.style.left = `${leftPct}%`;
+    dot.style.top = `${topPct}%`;
   }
 
   private bindGlobalNetworkCallbacks(): void {
@@ -510,6 +553,10 @@ export class UIManager {
     if (pwrFill) {
       const pwr = this.engine.input.getP1ChargePower();
       pwrFill.style.width = `${Math.round(pwr * 100)}%`;
+    }
+
+    if (this.engine.phase === 'penalty_kick') {
+      this.syncPkPadDot();
     }
 
     const hintBar = document.getElementById('pch-keys-hint');

@@ -1108,4 +1108,41 @@ html, body, #app, #canvas-container {
 .status-idle { background: #22c55e; }
 .status-busy { background: #f59e0b; }
 
+/* Interactive 2D Penalty Kick Goal Aim Pad */
+.pk-goal-pad {
+  position: relative;
+  width: 260px;
+  height: 92px;
+  margin: 0 auto;
+  border: 4px solid #f8fafc;
+  border-bottom: 2px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 6px 6px 0 0;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.85), rgba(22, 163, 74, 0.35));
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+}
+.pk-goal-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+  background-size: 26px 23px;
+  pointer-events: none;
+}
+.pk-pad-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 3px solid #facc15;
+  background: rgba(239, 68, 68, 0.78);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.9);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
 

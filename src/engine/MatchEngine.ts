@@ -141,6 +141,11 @@ export class MatchEngine {
   };
   private prevBallX = 0;
   private prevBallZ = 0;
+  // Auto-cross target tracking (guides receiving teammate smoothly to exact landing spot!)
+  private crossTargetId: string | null = null;
+  private crossTargetX = 0;
+  private crossTargetZ = 0;
+  private crossTargetTimer = 0;
 
   constructor(
     renderer: SceneRenderer,
@@ -805,10 +810,21 @@ export class MatchEngine {
     if (this.phase !== 'penalty_kick' && this.phase !== 'free_kick' && this.phase !== 'indirect_free_kick') return;
     const dir = this.setPieceTeam === 'home' ? 1 : -1;
     this.setPieceAimZ = Math.max(
-      -GOAL_HALF_WIDTH + 0.32,
-      Math.min(GOAL_HALF_WIDTH - 0.32, screenXNorm * dir * (GOAL_HALF_WIDTH - 0.45))
+      -GOAL_HALF_WIDTH + 0.30,
+      Math.min(GOAL_HALF_WIDTH - 0.30, screenXNorm * dir * (GOAL_HALF_WIDTH - 0.35))
     );
-    this.setPieceAimY = Math.max(0.32, Math.min(GOAL_HEIGHT - 0.22, heightY));
+    this.setPieceAimY = Math.max(0.30, Math.min(GOAL_HEIGHT - 0.20, heightY));
+  }
+
+  /**
+   * Returns normalized 2D goal-frame coordinates (xNorm: -1 left..+1 right, yNorm: 0 bottom..1 top)
+   * so the interactive 2D Mini Goal Pad stays 1:1 synced with keyboard arrow aiming!
+   */
+  getPenaltyAimNormalized(): { xNorm: number; yNorm: number } {
+    const dir = this.setPieceTeam === 'home' ? 1 : -1;
+    const xNorm = Math.max(-1, Math.min(1, (this.setPieceAimZ * dir) / (GOAL_HALF_WIDTH - 0.30)));
+    const yNorm = Math.max(0, Math.min(1, (this.setPieceAimY - 0.30) / (GOAL_HEIGHT - 0.50)));
+    return { xNorm, yNorm };
   }
 
   /**
@@ -985,6 +1001,10 @@ export class MatchEngine {
     if (this.offsideTrapTimer.away > 0) this.offsideTrapTimer.away = Math.max(0, this.offsideTrapTimer.away - dt);
     if (this.offsideTrapCooldown.home > 0) this.offsideTrapCooldown.home = Math.max(0, this.offsideTrapCooldown.home - dt);
     if (this.offsideTrapCooldown.away > 0) this.offsideTrapCooldown.away = Math.max(0, this.offsideTrapCooldown.away - dt);
+    if (this.crossTargetTimer > 0) {
+      this.crossTargetTimer = Math.max(0, this.crossTargetTimer - dt);
+      if (this.crossTargetTimer === 0) this.crossTargetId = null;
+    }
 
     // Wall jump animation decay
     if (this.wallJumpAnimTimer > 0) {
@@ -1307,11 +1327,11 @@ export class MatchEngine {
       if (inp) {
         this.setPieceAimZ = Math.max(
           -GOAL_HALF_WIDTH + 0.2,
-          Math.min(GOAL_HALF_WIDTH - 0.2, this.setPieceAimZ + inp.moveX * dir * 6.5 * dt)
+          Math.min(GOAL_HALF_WIDTH - 0.2, this.setPieceAimZ + inp.moveX * dir * 9.0 * dt)
         );
         this.setPieceAimY = Math.max(
           0.35,
-          Math.min(GOAL_HEIGHT - 0.15, this.setPieceAimY - inp.moveZ * 3.4 * dt)
+          Math.min(GOAL_HEIGHT - 0.15, this.setPieceAimY - inp.moveZ * 4.8 * dt)
         );
         kicker.facing = Math.atan2(this.setPieceAimZ - this.ball.z, dir * HALF_LENGTH - this.ball.x);
 
@@ -1343,7 +1363,7 @@ export class MatchEngine {
       return;
     }
 
-    // 4. PENALTY KICK — Persistent Smooth 3D Reticle Aiming (Left/Right + Height) & Exact Ballistic Shot!
+    // 4. PENALTY KICK — Persistent Smooth 3D Reticle + Laser Beam Aiming (◀▶ Left/Right, ▲▼ Up/Down, OR 2D Goal Pad!)
     if (this.phase === 'penalty_kick') {
       const dir = team === 'home' ? 1 : -1;
       const defTeam: TeamSide = team === 'home' ? 'away' : 'home';
@@ -1358,25 +1378,25 @@ export class MatchEngine {
 
       if (inp) {
         this.setPieceAimZ = Math.max(
-          -GOAL_HALF_WIDTH + 0.32,
-          Math.min(GOAL_HALF_WIDTH - 0.32, this.setPieceAimZ + inp.moveX * dir * 6.8 * dt)
+          -GOAL_HALF_WIDTH + 0.30,
+          Math.min(GOAL_HALF_WIDTH - 0.30, this.setPieceAimZ + inp.moveX * dir * 9.5 * dt)
         );
         this.setPieceAimY = Math.max(
-          0.32,
-          Math.min(GOAL_HEIGHT - 0.22, this.setPieceAimY - inp.moveZ * 3.8 * dt)
+          0.30,
+          Math.min(GOAL_HEIGHT - 0.20, this.setPieceAimY - inp.moveZ * 5.2 * dt)
         );
         kicker.facing = Math.atan2(this.setPieceAimZ - this.ball.z, dir * HALF_LENGTH - this.ball.x);
 
         if (inp.shootReleased || inp.passPressed) {
-          const pwr = inp.shootReleased ? inp.shootPower : 0.72;
+          const pwr = inp.shootReleased ? inp.shootPower : 0.8;
           this.executePenaltyShot(kicker, pwr);
         }
       } else {
         this.setPieceAiTimer -= dt;
         if (this.setPieceAiTimer <= 0) {
-          this.setPieceAimZ = (Math.random() < 0.5 ? -1 : 1) * (GOAL_HALF_WIDTH - 0.72);
-          this.setPieceAimY = 0.55 + Math.random() * 1.45;
-          this.executePenaltyShot(kicker, 0.78);
+          this.setPieceAimZ = (Math.random() < 0.5 ? -1 : 1) * (GOAL_HALF_WIDTH - 0.65);
+          this.setPieceAimY = 0.55 + Math.random() * 1.5;
+          this.executePenaltyShot(kicker, 0.82);
         }
       }
       return;
@@ -1405,22 +1425,29 @@ export class MatchEngine {
   private executePenaltyShot(kicker: PlayerSim, power: number): void {
     const dir = kicker.team === 'home' ? 1 : -1;
     const goalX = dir * HALF_LENGTH;
-    const overchargeLift = power > 0.94 ? (power - 0.94) * 5.5 : 0;
+    const overchargeLift = power > 0.95 ? (power - 0.95) * 4.2 : 0;
     const targetZ = this.setPieceAimZ;
     const targetY = this.setPieceAimY + overchargeLift;
 
     const dx = goalX - this.ball.x;
     const dz = targetZ - this.ball.z;
     const distXZ = Math.max(4, Math.hypot(dx, dz));
-    const speedXZ = 38.0 + power * 16.0;
+    // Cannonball Penalty Kick (56 ~ 80 m/s laser right into the 3D reticle!)
+    const speedXZ = 56.0 + power * 24.0;
     const flightTime = distXZ / speedXZ;
-    const vy = Math.max(0.4, (targetY - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
+    const vy = Math.max(0.3, (targetY - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
 
     this.kickBall(kicker, (dx / distXZ) * speedXZ, vy, (dz / distXZ) * speedXZ, {
       intentionalPass: false,
       isQA: true,
       isDeadball: true
     });
+
+    // Immediately trigger committed GK dive so keeper visibly dives on every PK!
+    const oppGk = this.players.find((p) => p.team !== kicker.team && p.slotIndex === 0);
+    if (oppGk) {
+      this.ai.triggerPenaltyDive(oppGk, targetZ);
+    }
 
     if (kicker.team === 'home') {
       this.stats.homeShots += 1;
@@ -1430,7 +1457,7 @@ export class MatchEngine {
       this.stats.awayShotsOnTarget += 1;
     }
 
-    this.renderer.triggerImpactEffect(0.58);
+    this.renderer.triggerImpactEffect(0.72);
     this.setPhase('playing');
     this.callbacks.onHint(null);
   }
@@ -1445,13 +1472,13 @@ export class MatchEngine {
     const dist = Math.max(4, Math.hypot(dx, dz));
 
     const lowDriven = power < 0.42;
-    const speed = lowDriven ? 37.0 : 36.0 + power * 16.0;
+    const speed = lowDriven ? 54.0 : 52.0 + power * 24.0;
     const flightTime = dist / speed;
-    const wallClearHeight = lowDriven ? 0.4 : Math.max(this.setPieceAimY, 1.35 + (dist / 26) * 0.65);
+    const wallClearHeight = lowDriven ? 0.4 : Math.max(this.setPieceAimY, 1.45 + (dist / 26) * 0.65);
     const vy = lowDriven
-      ? 1.1
-      : Math.max(4.6, (wallClearHeight - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
-    const spinY = -Math.sign(targetZ || 1) * (kicker.data.traits?.includes('DEADBALL') ? 3.2 : 2.1);
+      ? 1.0
+      : Math.max(4.4, (wallClearHeight - BALL_RADIUS + 0.5 * GRAVITY * flightTime * flightTime) / flightTime);
+    const spinY = -Math.sign(targetZ || 1) * (kicker.data.traits?.includes('DEADBALL') ? 3.5 : 2.4);
 
     this.kickBall(kicker, (dx / dist) * speed, vy, (dz / dist) * speed, {
       intentionalPass: false,
@@ -1467,7 +1494,7 @@ export class MatchEngine {
     if (kicker.team === 'home') this.stats.homeShots += 1;
     else this.stats.awayShots += 1;
 
-    this.renderer.triggerImpactEffect(0.62);
+    this.renderer.triggerImpactEffect(0.76);
     this.setPhase('playing');
     this.callbacks.onHint(null);
   }
@@ -1637,6 +1664,16 @@ export class MatchEngine {
           }
         } else if (inp.tacklePressed) {
           reqAction = 'tackle';
+        }
+      } else if (this.crossTargetId === p.id && this.crossTargetTimer > 0 && this.ball.ownerId === null) {
+        // Automatic cross receiver sprints straight onto exact cross drop zone!
+        const cdx = this.crossTargetX - p.x;
+        const cdz = this.crossTargetZ - p.z;
+        const cd = Math.hypot(cdx, cdz);
+        if (cd > 0.35) {
+          mx = cdx / cd;
+          mz = cdz / cd;
+          sprint = true;
         }
       } else {
         const dec = this.ai.decideFieldPlayer(
@@ -1810,6 +1847,8 @@ export class MatchEngine {
     power: number
   ): void {
     const lineup = kicker.team === 'home' ? this.homeLineup : this.awayLineup;
+    const attackDir = kicker.team === 'home' ? 1 : -1;
+    const oppGoalX = attackDir * HALF_LENGTH;
     const hasAim = Math.hypot(aimX, aimZ) > 0.12;
     const dirX = hasAim ? aimX : Math.cos(kicker.facing);
     const dirZ = hasAim ? aimZ : Math.sin(kicker.facing);
@@ -1817,7 +1856,89 @@ export class MatchEngine {
     const ux = dirX / dirLen;
     const uz = dirZ / dirLen;
 
-    // Find best teammate matching aim direction (prioritize active Q manual runner on lob/through!)
+    // Snapshot offside positions before releasing ball!
+    this.rules.recordPassForOffside(kicker, this.ball, this.players, this.elapsed);
+
+    // =========================================================================
+    // AUTOMATIC CROSS-TO-TEAMMATE MODE ('A' Lob / Cross):
+    // Always automatically locks onto the best attacking teammate (Q-runner,
+    // box striker, or open forward) with exact ballistic landing — NEVER kicks blindly out!
+    // =========================================================================
+    if (mode === 'lob') {
+      let bestCrossMate: PlayerSim | null = null;
+      let bestCrossScore = -9999;
+
+      for (const m of this.players) {
+        if (m.team !== kicker.team || m.id === kicker.id || m.sentOff || m.data.role === 'GK') continue;
+        const dist = Math.hypot(m.x - kicker.x, m.z - kicker.z);
+        if (dist < 2.5 || dist > 68) continue;
+
+        const distToOppGoal = Math.hypot(oppGoalX - m.x, m.z);
+        const roleBonus = m.data.role === 'FW' ? 18 : m.data.role === 'MF' ? 9 : 0;
+        const qRunBonus = m.manualRunTimer > 0 ? 120 : 0;
+        const boxBonus = distToOppGoal < 24 && Math.abs(m.z) < 20 ? 32 : 0;
+        const forwardBonus = (m.x - kicker.x) * attackDir > -8 ? 14 : -10;
+        // Mild aim alignment bonus (never rejects sideways box strikers!)
+        const dot = ((m.x - kicker.x) / dist) * ux + ((m.z - kicker.z) / dist) * uz;
+        const score = qRunBonus + boxBonus + roleBonus + forwardBonus + (55 - distToOppGoal) * 0.65 + dot * 8;
+
+        if (score > bestCrossScore) {
+          bestCrossScore = score;
+          bestCrossMate = m;
+        }
+      }
+
+      if (bestCrossMate) {
+        const rawDist = Math.max(4, Math.hypot(bestCrossMate.x - this.ball.x, bestCrossMate.z - this.ball.z));
+        // Crisp ballistic arc flight time so cross lands right at volley/header height (1.05m)!
+        const flightTime = Math.max(0.48, Math.min(1.15, rawDist / 24));
+        const landX = Math.max(
+          -HALF_LENGTH + 3,
+          Math.min(HALF_LENGTH - 3, bestCrossMate.x + bestCrossMate.vx * flightTime * 0.55)
+        );
+        const landZ = Math.max(
+          -HALF_WIDTH + 3,
+          Math.min(HALF_WIDTH - 3, bestCrossMate.z + bestCrossMate.vz * flightTime * 0.55)
+        );
+
+        const vx = ((landX - this.ball.x) / flightTime) * 1.03;
+        const vz = ((landZ - this.ball.z) / flightTime) * 1.03;
+        const targetLandingY = 1.05;
+        const vy = (targetLandingY - this.ball.y + 0.5 * GRAVITY * flightTime * flightTime) / flightTime;
+
+        const isQACombo = bestCrossMate.manualRunTimer > 0 || Math.abs(kicker.z) > 10;
+        if (isQACombo) {
+          this.ai.notifyRayaWrongFoot(kicker.team === 'home' ? 'away' : 'home', kicker.z);
+        }
+
+        // Lock receiving teammate onto drop zone & auto-switch human control to them for instant volley!
+        this.crossTargetId = bestCrossMate.id;
+        this.crossTargetX = landX;
+        this.crossTargetZ = landZ;
+        this.crossTargetTimer = flightTime + 0.55;
+        if (kicker.team === 'home' && this.isHumanSide('home')) {
+          this.activeHomeId = bestCrossMate.id;
+        } else if (kicker.team === 'away' && this.isHumanSide('away')) {
+          this.activeAwayId = bestCrossMate.id;
+        }
+
+        this.callbacks.onHint(
+          bestCrossMate.manualRunTimer > 0
+            ? `⚡ Q+A 자동 크로스 → ${bestCrossMate.data.name}! [D] 원터치 강슛으로 라야를 뚫으세요!`
+            : `🎯 ${bestCrossMate.data.name}에게 자동 크로스! 도착 시 [D] 발리 강슛!`
+        );
+
+        this.kickBall(kicker, vx, vy, vz, {
+          intentionalPass: true,
+          isQA: isQACombo,
+          isDeadball: false,
+          spinY: 0 // Exact ballistic accuracy straight to teammate!
+        });
+        return;
+      }
+    }
+
+    // Standard Ground Pass ('S') & Through Pass ('W')
     let bestMate: PlayerSim | null = null;
     let bestScore = -999;
 
@@ -1829,16 +1950,13 @@ export class MatchEngine {
       if (dist < 2.2 || dist > 55) continue;
       const dot = (dx / dist) * ux + (dz / dist) * uz;
       if (dot < 0.15) continue;
-      const runBonus = m.manualRunTimer > 0 && (mode === 'lob' || mode === 'through') ? 1.1 : 0;
+      const runBonus = m.manualRunTimer > 0 && mode === 'through' ? 1.1 : 0;
       const score = dot * 2.2 - dist * 0.025 + runBonus;
       if (score > bestScore) {
         bestScore = score;
         bestMate = m;
       }
     }
-
-    // Snapshot offside positions before releasing ball!
-    this.rules.recordPassForOffside(kicker, this.ball, this.players, this.elapsed);
 
     // Compute Overpace accuracy error & Synergy +2% bonus!
     const baseErr = Math.max(0.01, (100 - kicker.data.passing) / 550);
@@ -1848,24 +1966,11 @@ export class MatchEngine {
 
     let tx = kicker.x + ux * (14 + power * 18);
     let tz = kicker.z + uz * (14 + power * 18);
-    let isQACombo = false;
 
     if (bestMate) {
-      const leadTime = mode === 'through' ? 0.72 : mode === 'lob' ? 0.65 : 0.22;
-      const attackDir = kicker.team === 'home' ? 1 : -1;
+      const leadTime = mode === 'through' ? 0.72 : 0.22;
       tx = bestMate.x + bestMate.vx * leadTime + (mode === 'through' ? attackDir * 3.8 : 0);
       tz = bestMate.z + bestMate.vz * leadTime;
-      if (mode === 'lob' && bestMate.manualRunTimer > 0) {
-        isQACombo = true;
-        this.ai.notifyRayaWrongFoot(kicker.team === 'home' ? 'away' : 'home', kicker.z);
-        this.callbacks.onHint('⚡ Q+A 로빙 침투 연계 발동! 라야의 역동작이 흔들립니다!');
-      }
-    }
-
-    // Even regular wide crosses with A subtly challenge Raya's cross anticipation
-    if (mode === 'lob' && Math.abs(kicker.z) > 13) {
-      isQACombo = true;
-      this.ai.notifyRayaWrongFoot(kicker.team === 'home' ? 'away' : 'home', kicker.z);
     }
 
     const dx = tx - this.ball.x;
@@ -1874,19 +1979,15 @@ export class MatchEngine {
     const angle = Math.atan2(dz, dx) + errAngle;
 
     const speed =
-      mode === 'lob'
-        ? Math.min(27, 14.5 + dist * 0.38 + power * 6)
-        : mode === 'through'
-          ? Math.min(28, 16 + dist * 0.36 + power * 6)
-          : Math.min(25, 14.5 + dist * 0.4);
+      mode === 'through'
+        ? Math.min(30, 17 + dist * 0.38 + power * 6)
+        : Math.min(26, 15 + dist * 0.42);
 
-    const vy = mode === 'lob' ? 6.4 + power * 3.4 : 0.45;
-
-    this.kickBall(kicker, Math.cos(angle) * speed, vy, Math.sin(angle) * speed, {
+    this.kickBall(kicker, Math.cos(angle) * speed, 0.45, Math.sin(angle) * speed, {
       intentionalPass: true,
-      isQA: isQACombo,
+      isQA: false,
       isDeadball: false,
-      spinY: mode === 'lob' ? -Math.sign(kicker.z || 1) * 1.1 : 0
+      spinY: 0
     });
   }
 
@@ -1940,22 +2041,22 @@ export class MatchEngine {
     const errAngle = (Math.random() - 0.5) * (skillErr + overpaceErr);
 
     const angle = Math.atan2(dz, dx) + errAngle;
-    // Blazing thunderbolt shooting power (36.5 m/s crisp drive -> 56~59 m/s rocket!)
-    const shootAttrBoost = (kicker.data.shooting - 75) * 0.16;
-    const speed = 36.5 + power * 19.5 + shootAttrBoost;
-    const flightT = Math.min(1.0, dist / speed);
-    const targetH = Math.min(GOAL_HEIGHT - 0.22, 0.42 + power * 1.82);
-    const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.15, flightT);
-    const vy = Math.min(10.2, Math.max(1.6, ballisticVy + (kicker.overpace ? Math.random() * 1.2 : 0)));
+    // MASSIVE CANNONBALL ROCKET SHOOTING POWER (58 m/s quick tap -> 90~96 m/s thunderbolt!!)
+    const shootAttrBoost = (kicker.data.shooting - 75) * 0.24;
+    const speed = 58.0 + power * 30.0 + shootAttrBoost;
+    const flightT = Math.min(0.85, dist / speed);
+    const targetH = Math.min(GOAL_HEIGHT - 0.20, 0.40 + power * 1.88);
+    const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.10, flightT);
+    const vy = Math.min(11.5, Math.max(1.2, ballisticVy + (kicker.overpace ? Math.random() * 1.0 : 0)));
 
     // Preserve Q+A combo window if shooter volleys/finishes right after a Q+A cross!
-    const inheritedQA = this.ball.lastKickWasQA && this.elapsed - this.ball.lastTouchTime < 2.2;
+    const inheritedQA = this.ball.lastKickWasQA && this.elapsed - this.ball.lastTouchTime < 2.4;
 
     this.kickBall(kicker, Math.cos(angle) * speed, vy, Math.sin(angle) * speed, {
       intentionalPass: false,
       isQA: inheritedQA,
       isDeadball: false,
-      spinY: -Math.sign(aimCornerZ || 1) * power * 2.1
+      spinY: -Math.sign(aimCornerZ || 1) * power * 2.5
     });
 
     if (kicker.team === 'home') {
@@ -1966,10 +2067,8 @@ export class MatchEngine {
       if (Math.abs(aimCornerZ) < GOAL_HALF_WIDTH) this.stats.awayShotsOnTarget += 1;
     }
 
-    // Power Shot Impact Zoom-in (0.1s) + Camera Shake!
-    if (power >= 0.52) {
-      this.renderer.triggerImpactEffect(0.5 + power * 0.32);
-    }
+    // Punchy Cannonball Shot Impact Zoom-in + Camera Shake!
+    this.renderer.triggerImpactEffect(0.55 + power * 0.4);
   }
 
   private performTackle(tackler: PlayerSim): void {

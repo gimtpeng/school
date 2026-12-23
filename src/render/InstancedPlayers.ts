@@ -303,16 +303,14 @@ export class InstancedPlayers {
     }
 
     // Goalkeeper dramatic airborne full-stretch Superman dive!
-    if (diveTimer > 0) {
+    // Rotates cleanly around torso center so head & BOTH gloved hands fly head-first toward `diveDir` (+Z or -Z)!
+    const isDiving = diveTimer > 0;
+    if (isDiving) {
       const facingSign = Math.cos(facing) >= 0 ? 1 : -1;
-      bodyY = Math.max(bodyY, 0.46);
-      bodyRoll = diveDir * facingSign * 1.48; // full horizontal stretch head-first toward diveDir!
-      leftArmOut = 0.24;
-      rightArmOut = 0.24;
-      leftArmSwing = 2.88; // both gloved hands outstretched full-length overhead!
-      rightArmSwing = 2.88;
-      leftLegSwing = -0.35;
-      rightLegSwing = 0.18;
+      bodyY = Math.max(bodyY + 0.52, 0.58);
+      bodyRoll = diveDir * facingSign * 1.42; // Horizontal full stretch head-first toward diveDir!
+      leftLegSwing = -0.22;
+      rightLegSwing = 0.14;
     }
 
     // Automatic Random 3D Celebrations!
@@ -346,7 +344,9 @@ export class InstancedPlayers {
     }
 
     // Build root matrix: rotate around Y so local +X points in `facing` direction
-    this.pos.set(x, bodyY, z);
+    // During a GK dive, offset slightly opposite diveDir so torso stays centered at (x, bodyY, z) instead of flipping around feet!
+    const diveCenterOffsetZ = isDiving ? -diveDir * 0.82 : 0;
+    this.pos.set(x, bodyY, z + diveCenterOffsetZ);
     this.euler.set(bodyRoll, -facing, bodyPitch, 'YXZ');
     this.quat.setFromEuler(this.euler);
     this.scl.set(1, 1, 1);
@@ -359,27 +359,57 @@ export class InstancedPlayers {
     this.headMesh.setMatrixAt(index, this.composePart(this.rootMat, 0, 1.56, 0, 0, 0, 0));
     this.hairMesh.setMatrixAt(index, this.composePart(this.rootMat, -0.02, 1.69, 0, 0, 0, 0));
 
-    // Left Arm (local -Z side) & Hand
-    const lArmMat = this.composePart(
-      this.rootMat,
-      Math.sin(leftArmSwing) * 0.12,
-      1.05 + Math.max(0, leftArmSwing - 1.2) * 0.22,
-      -0.31 - Math.sin(leftArmOut) * 0.14,
-      leftArmOut,
-      0,
-      leftArmSwing
-    );
-    this.leftArmMesh.setMatrixAt(index, lArmMat);
+    // Left & Right Arms + Hands (during GK dive, stretch BOTH arms straight ahead past the head toward the ball!)
+    const handScale = isGk ? 1.45 : 1.0;
+    let lArmMat: THREE.Matrix4;
+    let lHandMat: THREE.Matrix4;
+    let rArmMat: THREE.Matrix4;
+    let rHandMat: THREE.Matrix4;
 
-    const handScale = isGk ? 1.38 : 1.0;
-    const lHandMat = this.composePart(
-      this.rootMat,
-      Math.sin(leftArmSwing) * 0.28,
-      0.82 + Math.max(0, leftArmOut - 0.6) * 0.26 + Math.max(0, leftArmSwing - 1.0) * 0.35,
-      -0.33 - Math.sin(leftArmOut) * 0.34,
-      0, 0, 0,
-      handScale, handScale, handScale
-    );
+    if (isDiving) {
+      // Superman full-stretch: both arms extend straight along local +Y past the head!
+      lArmMat = this.composePart(this.rootMat, 0.14, 1.64, -0.18, 0, 0, -0.12);
+      lHandMat = this.composePart(this.rootMat, 0.18, 1.98, -0.18, 0, 0, 0, handScale, handScale, handScale);
+      rArmMat = this.composePart(this.rootMat, 0.14, 1.64, 0.18, 0, 0, -0.12);
+      rHandMat = this.composePart(this.rootMat, 0.18, 1.98, 0.18, 0, 0, 0, handScale, handScale, handScale);
+    } else {
+      lArmMat = this.composePart(
+        this.rootMat,
+        Math.sin(leftArmSwing) * 0.12,
+        1.05 + Math.max(0, leftArmSwing - 1.2) * 0.22,
+        -0.31 - Math.sin(leftArmOut) * 0.14,
+        leftArmOut,
+        0,
+        leftArmSwing
+      );
+      lHandMat = this.composePart(
+        this.rootMat,
+        Math.sin(leftArmSwing) * 0.28,
+        0.82 + Math.max(0, leftArmOut - 0.6) * 0.26 + Math.max(0, leftArmSwing - 1.0) * 0.35,
+        -0.33 - Math.sin(leftArmOut) * 0.34,
+        0, 0, 0,
+        handScale, handScale, handScale
+      );
+      rArmMat = this.composePart(
+        this.rootMat,
+        Math.sin(rightArmSwing) * 0.12,
+        1.05 + Math.max(0, rightArmSwing - 1.2) * 0.22,
+        0.31 + Math.sin(rightArmOut) * 0.14,
+        -rightArmOut,
+        0,
+        rightArmSwing
+      );
+      rHandMat = this.composePart(
+        this.rootMat,
+        Math.sin(rightArmSwing) * 0.28,
+        0.82 + Math.max(0, rightArmOut - 0.6) * 0.26 + Math.max(0, rightArmSwing - 1.0) * 0.35,
+        0.33 + Math.sin(rightArmOut) * 0.34,
+        0, 0, 0,
+        handScale, handScale, handScale
+      );
+    }
+
+    this.leftArmMesh.setMatrixAt(index, lArmMat);
     this.leftHandMesh.setMatrixAt(index, lHandMat);
     if (outLeftHand) {
       this.tmpVec.setFromMatrixPosition(lHandMat);
@@ -388,26 +418,7 @@ export class InstancedPlayers {
       outLeftHand.z = this.tmpVec.z;
     }
 
-    // Right Arm (local +Z side) & Hand
-    const rArmMat = this.composePart(
-      this.rootMat,
-      Math.sin(rightArmSwing) * 0.12,
-      1.05 + Math.max(0, rightArmSwing - 1.2) * 0.22,
-      0.31 + Math.sin(rightArmOut) * 0.14,
-      -rightArmOut,
-      0,
-      rightArmSwing
-    );
     this.rightArmMesh.setMatrixAt(index, rArmMat);
-
-    const rHandMat = this.composePart(
-      this.rootMat,
-      Math.sin(rightArmSwing) * 0.28,
-      0.82 + Math.max(0, rightArmOut - 0.6) * 0.26 + Math.max(0, rightArmSwing - 1.0) * 0.35,
-      0.33 + Math.sin(rightArmOut) * 0.34,
-      0, 0, 0,
-      handScale, handScale, handScale
-    );
     this.rightHandMesh.setMatrixAt(index, rHandMat);
     if (outRightHand) {
       this.tmpVec.setFromMatrixPosition(rHandMat);

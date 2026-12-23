@@ -46,7 +46,7 @@ export class SceneRenderer {
   private pitchMat: THREE.MeshLambertMaterial;
   private ballMesh: THREE.Mesh;
   private ballShadow: THREE.Mesh;
-  private ballTrail: THREE.Mesh;
+  private ballTrails: THREE.Mesh[] = [];
 
   private varDefLine: THREE.Mesh;
   private varAttLine: THREE.Mesh;
@@ -56,6 +56,8 @@ export class SceneRenderer {
   private aimReticleGroup: THREE.Group;
   private aimOuterRing: THREE.Mesh;
   private aimInnerDot: THREE.Mesh;
+  private aimBeamLine: THREE.Line;
+  private aimBeamGeo: THREE.BufferGeometry;
 
   private rainMesh: THREE.InstancedMesh;
   private rainSeeds: Array<{ x: number; y: number; z: number; speed: number }> = [];
@@ -151,13 +153,19 @@ export class SceneRenderer {
     this.ballShadow.position.y = 0.03;
     this.scene.add(this.ballShadow);
 
-    // Shot trail glow sphere
-    this.ballTrail = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_RADIUS * 1.45, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.35 })
-    );
-    this.ballTrail.visible = false;
-    this.scene.add(this.ballTrail);
+    // Blazing multi-segment rocket shot trail (3 fiery comet spheres!)
+    const trailColors = [0xfef08a, 0xf97316, 0xef4444];
+    const trailRadii = [BALL_RADIUS * 1.45, BALL_RADIUS * 1.15, BALL_RADIUS * 0.82];
+    const trailOps = [0.55, 0.38, 0.22];
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(trailRadii[i], 8, 6),
+        new THREE.MeshBasicMaterial({ color: trailColors[i], transparent: true, opacity: trailOps[i] })
+      );
+      m.visible = false;
+      this.ballTrails.push(m);
+      this.scene.add(m);
+    }
 
     // VAR 3D Offside Lines (Blue Defender / Red Attacker)
     const varGeo = new THREE.PlaneGeometry(0.32, PITCH_WIDTH + 1);
@@ -202,30 +210,55 @@ export class SceneRenderer {
     this.sprayWallMesh.position.y = 0.05;
     this.sprayWallMesh.visible = false;
 
-    // 3D Penalty / Free-Kick Aim Reticle inside goal mouth!
+    // 3D Penalty / Free-Kick Aim Reticle inside goal mouth (all child meshes renderOrder=999!)
     this.aimReticleGroup = new THREE.Group();
-    const outerGeo = new THREE.TorusGeometry(0.46, 0.055, 8, 24);
+    const outerGeo = new THREE.TorusGeometry(0.66, 0.075, 10, 28);
     outerGeo.rotateY(Math.PI / 2);
     this.aimOuterRing = new THREE.Mesh(
       outerGeo,
-      new THREE.MeshBasicMaterial({ color: 0x22c55e, depthTest: false })
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, depthTest: false, depthWrite: false })
     );
-    const innerGeo = new THREE.SphereGeometry(0.12, 8, 8);
+    this.aimOuterRing.renderOrder = 999;
+
+    const innerGeo = new THREE.SphereGeometry(0.16, 8, 8);
     this.aimInnerDot = new THREE.Mesh(
       innerGeo,
-      new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false })
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false, depthWrite: false })
     );
+    this.aimInnerDot.renderOrder = 999;
+
     const crossH = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, 0.05, 1.15),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })
+      new THREE.BoxGeometry(0.05, 0.07, 1.65),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false })
     );
+    crossH.renderOrder = 999;
+
     const crossV = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, 1.15, 0.05),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })
+      new THREE.BoxGeometry(0.05, 1.65, 0.07),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false })
     );
+    crossV.renderOrder = 999;
+
     this.aimReticleGroup.add(this.aimOuterRing, this.aimInnerDot, crossH, crossV);
-    this.aimReticleGroup.renderOrder = 99;
     this.aimReticleGroup.visible = false;
+
+    // 3D Glowing Aiming Laser Beam from ball to reticle!
+    this.aimBeamGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0.3, 0),
+      new THREE.Vector3(10, 1.2, 0)
+    ]);
+    this.aimBeamLine = new THREE.Line(
+      this.aimBeamGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.9,
+        depthTest: false,
+        depthWrite: false
+      })
+    );
+    this.aimBeamLine.renderOrder = 998;
+    this.aimBeamLine.visible = false;
 
     this.scene.add(
       this.varDefLine,
@@ -233,7 +266,8 @@ export class SceneRenderer {
       this.handballRing,
       this.spraySpotMesh,
       this.sprayWallMesh,
-      this.aimReticleGroup
+      this.aimReticleGroup,
+      this.aimBeamLine
     );
 
     // Rain Instanced Particles
@@ -614,34 +648,47 @@ export class SceneRenderer {
     const bShadowScale = Math.max(0.45, 1 - (targetBallY - BALL_RADIUS) * 0.12);
     this.ballShadow.scale.set(bShadowScale, 1, bShadowScale);
 
-    // High-speed shot trail
+    // High-speed cannonball fiery comet trail!
     const ballSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
-    if (ballSpeed > 18 && phase === 'playing') {
-      this.ballTrail.visible = true;
-      this.ballTrail.position.set(
-        targetBallX - ball.vx * 0.025,
-        Math.max(BALL_RADIUS, targetBallY - ball.vy * 0.025),
-        targetBallZ - ball.vz * 0.025
-      );
+    if (ballSpeed > 26 && phase === 'playing') {
+      for (let i = 0; i < this.ballTrails.length; i++) {
+        const tm = this.ballTrails[i];
+        tm.visible = true;
+        const lag = (i + 1) * 0.022;
+        tm.position.set(
+          targetBallX - ball.vx * lag,
+          Math.max(BALL_RADIUS, targetBallY - ball.vy * lag),
+          targetBallZ - ball.vz * lag
+        );
+      }
     } else {
-      this.ballTrail.visible = false;
+      for (const tm of this.ballTrails) tm.visible = false;
     }
 
-    // 3D Penalty / Free Kick Aim Reticle
+    // 3D Penalty / Free Kick Aim Reticle + Laser Trajectory Beam
     if (aimReticle && aimReticle.visible) {
       this.aimReticleGroup.visible = true;
       this.aimReticleGroup.position.set(aimReticle.x, aimReticle.y, aimReticle.z);
-      const pulse = 1 + Math.sin(elapsed * 9) * 0.08 - aimReticle.power * 0.2;
-      this.aimReticleGroup.scale.setScalar(Math.max(0.65, pulse));
+      const pulse = 1 + Math.sin(elapsed * 9) * 0.08 - aimReticle.power * 0.16;
+      this.aimReticleGroup.scale.setScalar(Math.max(0.7, pulse));
       const col =
         aimReticle.power > 0.92
           ? 0xef4444
-          : aimReticle.power > 0.45
-          ? 0xfacc15
-          : 0x22c55e;
+          : aimReticle.power > 0.42
+            ? 0xfacc15
+            : 0x22c55e;
       (this.aimOuterRing.material as THREE.MeshBasicMaterial).color.setHex(col);
+
+      // Update glowing beam from ball spot -> 3D reticle!
+      this.aimBeamLine.visible = true;
+      const posAttr = this.aimBeamGeo.getAttribute('position') as THREE.BufferAttribute;
+      posAttr.setXYZ(0, targetBallX, Math.max(0.3, targetBallY), targetBallZ);
+      posAttr.setXYZ(1, aimReticle.x, aimReticle.y, aimReticle.z);
+      posAttr.needsUpdate = true;
+      (this.aimBeamLine.material as THREE.LineBasicMaterial).color.setHex(col);
     } else {
       this.aimReticleGroup.visible = false;
+      this.aimBeamLine.visible = false;
     }
 
     // Update Camera
@@ -716,7 +763,7 @@ export class SceneRenderer {
       desiredZ = lookZ + (desiredZ - lookZ) * 0.76;
     }
 
-    const lerpRate = phase === 'menu' ? 2.5 : 6.5;
+    const lerpRate = phase === 'penalty_kick' ? 14.0 : phase === 'menu' ? 2.5 : 6.5;
     const t = Math.min(1, dt * lerpRate);
     this.camPos.x += (desiredX - this.camPos.x) * t;
     this.camPos.y += (desiredY - this.camPos.y) * t;

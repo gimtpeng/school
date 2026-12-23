@@ -87,72 +87,107 @@ export function stepBallPhysics(
     return result;
   }
 
-  // Gravity & Magnus curve spin (for dead-ball free kicks & curling shots)
-  ball.vy -= GRAVITY * dt;
-  if (Math.abs(ball.spinY) > 0.01) {
-    const speedXZ = Math.hypot(ball.vx, ball.vz);
-    if (speedXZ > 1.0) {
-      const nx = -ball.vz / speedXZ;
-      const nz = ball.vx / speedXZ;
-      ball.vx += nx * ball.spinY * dt * 4.2;
-      ball.vz += nz * ball.spinY * dt * 4.2;
+  // Sub-step fast cannonball rockets (up to 95 m/s) at 4x rate (240Hz) so zero tunneling ever occurs!
+  const speed3D = Math.hypot(ball.vx, ball.vy, ball.vz);
+  const subSteps = speed3D > 24 ? 4 : 1;
+  const subDt = dt / subSteps;
+  const groundFriction = Math.pow(weather === 'rain' ? BALL_RAIN_FRICTION : BALL_GROUND_FRICTION, 1 / subSteps);
+  const airDrag = Math.pow(BALL_AIR_DRAG, 1 / subSteps);
+  const spinDecay = Math.pow(0.985, 1 / subSteps);
+
+  for (let step = 0; step < subSteps; step++) {
+    // Gravity & Magnus curve spin
+    ball.vy -= GRAVITY * subDt;
+    if (Math.abs(ball.spinY) > 0.01) {
+      const speedXZ = Math.hypot(ball.vx, ball.vz);
+      if (speedXZ > 1.0) {
+        const nx = -ball.vz / speedXZ;
+        const nz = ball.vx / speedXZ;
+        ball.vx += nx * ball.spinY * subDt * 4.2;
+        ball.vz += nz * ball.spinY * subDt * 4.2;
+      }
+      ball.spinY *= spinDecay;
     }
-    ball.spinY *= 0.985;
-  }
 
-  // Integrate position (keep previous X for swept woodwork collision!)
-  const prevX = ball.x;
-  ball.x += ball.vx * dt;
-  ball.y += ball.vy * dt;
-  ball.z += ball.vz * dt;
+    // Integrate position (keep previous X for swept woodwork collision!)
+    const prevX = ball.x;
+    ball.x += ball.vx * subDt;
+    ball.y += ball.vy * subDt;
+    ball.z += ball.vz * subDt;
 
-  // Ground bounce & friction (Rain increases rolling resistance!)
-  if (ball.y <= BALL_RADIUS) {
-    ball.y = BALL_RADIUS;
-    if (ball.vy < -1.3) {
-      ball.vy = -ball.vy * BALL_BOUNCE;
+    // Ground bounce & friction (Rain increases rolling resistance!)
+    if (ball.y <= BALL_RADIUS) {
+      ball.y = BALL_RADIUS;
+      if (ball.vy < -1.3) {
+        ball.vy = -ball.vy * BALL_BOUNCE;
+      } else {
+        ball.vy = 0;
+      }
+      ball.vx *= groundFriction;
+      ball.vz *= groundFriction;
     } else {
-      ball.vy = 0;
+      ball.vx *= airDrag;
+      ball.vz *= airDrag;
     }
-    const friction = weather === 'rain' ? BALL_RAIN_FRICTION : BALL_GROUND_FRICTION;
-    ball.vx *= friction;
-    ball.vz *= friction;
-  } else {
-    ball.vx *= BALL_AIR_DRAG;
-    ball.vz *= BALL_AIR_DRAG;
-  }
 
-  // Woodwork (Goal Posts & Crossbar) swept-safe collision
-  if (ball.woodworkHitCooldown <= 0) {
-    for (const sign of [-1, 1]) {
-      const gx = sign * HALF_LENGTH;
-      const crossedPlane = (prevX - gx) * (ball.x - gx) <= 0;
-      if (!crossedPlane && Math.abs(ball.x - gx) > 1.2) continue;
+    // Woodwork (Goal Posts & Crossbar) swept-safe collision
+    if (ball.woodworkHitCooldown <= 0) {
+      for (const sign of [-1, 1]) {
+        const gx = sign * HALF_LENGTH;
+        const crossedPlane = (prevX - gx) * (ball.x - gx) <= 0;
+        if (!crossedPlane && Math.abs(ball.x - gx) > 1.2) continue;
 
-      const hitDist = BALL_RADIUS + POST_RADIUS + 0.06;
-      const incomingSide = prevX < gx ? -1 : 1;
+        const hitDist = BALL_RADIUS + POST_RADIUS + 0.06;
+        const incomingSide = prevX < gx ? -1 : 1;
 
-      // Left & Right vertical posts
-      for (const pz of [-GOAL_HALF_WIDTH, GOAL_HALF_WIDTH]) {
-        if (ball.y <= GOAL_HEIGHT + BALL_RADIUS) {
+        // Left & Right vertical posts
+        for (const pz of [-GOAL_HALF_WIDTH, GOAL_HALF_WIDTH]) {
+          if (ball.y <= GOAL_HEIGHT + BALL_RADIUS) {
+            const dx = ball.x - gx;
+            const dz = ball.z - pz;
+            const d = Math.hypot(dx, dz);
+            const sweptHit = crossedPlane && Math.abs(ball.z - pz) < hitDist;
+            if (d < hitDist || sweptHit) {
+              const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
+              const nz = sweptHit ? Math.sign(ball.z - pz || 1) * 0.35 : (d > 0.0001 ? dz / d : 0);
+              const nLen = Math.hypot(nx, nz) || 1;
+              const unx = nx / nLen;
+              const unz = nz / nLen;
+              ball.x = gx + unx * hitDist;
+              ball.z = pz + unz * hitDist;
+              const dot = ball.vx * unx + ball.vz * unz;
+              if (dot < 0 || sweptHit) {
+                const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
+                ball.vx = (ball.vx - 2 * effDot * unx) * 0.65;
+                ball.vz = (ball.vz - 2 * effDot * unz) * 0.65;
+                ball.vy = Math.max(ball.vy, 2.2);
+                ball.woodworkHitCooldown = 0.35;
+                ball.secondBallBoostTimer = 2.6;
+                result.woodworkHitBy = sign === 1 ? 'home' : 'away';
+              }
+            }
+          }
+        }
+
+        // Horizontal crossbar
+        if (Math.abs(ball.z) <= GOAL_HALF_WIDTH + BALL_RADIUS) {
           const dx = ball.x - gx;
-          const dz = ball.z - pz;
-          const d = Math.hypot(dx, dz);
-          const sweptHit = crossedPlane && Math.abs(ball.z - pz) < hitDist;
+          const dy = ball.y - GOAL_HEIGHT;
+          const d = Math.hypot(dx, dy);
+          const sweptHit = crossedPlane && Math.abs(dy) < hitDist;
           if (d < hitDist || sweptHit) {
             const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
-            const nz = sweptHit ? Math.sign(ball.z - pz || 1) * 0.35 : (d > 0.0001 ? dz / d : 0);
-            const nLen = Math.hypot(nx, nz) || 1;
+            const ny = sweptHit ? (dy >= 0 ? 0.45 : -0.35) : (d > 0.0001 ? dy / d : 0.4);
+            const nLen = Math.hypot(nx, ny) || 1;
             const unx = nx / nLen;
-            const unz = nz / nLen;
+            const uny = ny / nLen;
             ball.x = gx + unx * hitDist;
-            ball.z = pz + unz * hitDist;
-            const dot = ball.vx * unx + ball.vz * unz;
+            ball.y = GOAL_HEIGHT + uny * hitDist;
+            const dot = ball.vx * unx + ball.vy * uny;
             if (dot < 0 || sweptHit) {
               const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
-              ball.vx = (ball.vx - 2 * effDot * unx) * 0.72;
-              ball.vz = (ball.vz - 2 * effDot * unz) * 0.72;
-              ball.vy = Math.max(ball.vy, 2.2);
+              ball.vx = (ball.vx - 2 * effDot * unx) * 0.68;
+              ball.vy = (ball.vy - 2 * effDot * uny) * 0.68;
               ball.woodworkHitCooldown = 0.35;
               ball.secondBallBoostTimer = 2.6;
               result.woodworkHitBy = sign === 1 ? 'home' : 'away';
@@ -160,79 +195,51 @@ export function stepBallPhysics(
           }
         }
       }
+    }
 
-      // Horizontal crossbar
-      if (Math.abs(ball.z) <= GOAL_HALF_WIDTH + BALL_RADIUS) {
-        const dx = ball.x - gx;
-        const dy = ball.y - GOAL_HEIGHT;
-        const d = Math.hypot(dx, dy);
-        const sweptHit = crossedPlane && Math.abs(dy) < hitDist;
-        if (d < hitDist || sweptHit) {
-          const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
-          const ny = sweptHit ? (dy >= 0 ? 0.45 : -0.35) : (d > 0.0001 ? dy / d : 0.4);
-          const nLen = Math.hypot(nx, ny) || 1;
-          const unx = nx / nLen;
-          const uny = ny / nLen;
-          ball.x = gx + unx * hitDist;
-          ball.y = GOAL_HEIGHT + uny * hitDist;
-          const dot = ball.vx * unx + ball.vy * uny;
-          if (dot < 0 || sweptHit) {
-            const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
-            ball.vx = (ball.vx - 2 * effDot * unx) * 0.74;
-            ball.vy = (ball.vy - 2 * effDot * uny) * 0.74;
-            ball.woodworkHitCooldown = 0.35;
-            ball.secondBallBoostTimer = 2.6;
-            result.woodworkHitBy = sign === 1 ? 'home' : 'away';
-          }
-        }
+    // Goal line detection
+    const inGoalMouthZ = Math.abs(ball.z) < GOAL_HALF_WIDTH - BALL_RADIUS * 0.32;
+    const underCrossbar = ball.y < GOAL_HEIGHT - BALL_RADIUS * 0.15;
+
+    if (ball.x > HALF_LENGTH + BALL_RADIUS * 0.5 && inGoalMouthZ && underCrossbar) {
+      result.scoredBy = 'home'; // Home attacks +X
+      ball.x = Math.min(ball.x, HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS);
+      ball.vx *= 0.25;
+      ball.vz *= 0.25;
+      return result;
+    }
+    if (ball.x < -(HALF_LENGTH + BALL_RADIUS * 0.5) && inGoalMouthZ && underCrossbar) {
+      result.scoredBy = 'away'; // Away attacks -X
+      ball.x = Math.max(ball.x, -(HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS));
+      ball.vx *= 0.25;
+      ball.vz *= 0.25;
+      return result;
+    }
+
+    // Out-of-bounds checks
+    if (allowOutOfBounds) {
+      if (Math.abs(ball.z) > HALF_WIDTH + BALL_RADIUS * 1.4) {
+        result.outOfBounds = {
+          kind: 'touchline',
+          x: Math.max(-HALF_LENGTH + 1, Math.min(HALF_LENGTH - 1, ball.x)),
+          z: Math.sign(ball.z) * HALF_WIDTH,
+          side: ball.x >= 0 ? 'away' : 'home'
+        };
+        return result;
       }
+      if (Math.abs(ball.x) > HALF_LENGTH + BALL_RADIUS * 1.4) {
+        result.outOfBounds = {
+          kind: 'goalline',
+          x: Math.sign(ball.x) * HALF_LENGTH,
+          z: ball.z,
+          side: ball.x > 0 ? 'away' : 'home' // defending end
+        };
+        return result;
+      }
+    } else {
+      ball.x = Math.max(-(HALF_LENGTH + GOAL_DEPTH), Math.min(HALF_LENGTH + GOAL_DEPTH, ball.x));
+      ball.z = Math.max(-(HALF_WIDTH + 3), Math.min(HALF_WIDTH + 3, ball.z));
     }
-  }
-
-  // Goal line detection
-  const inGoalMouthZ = Math.abs(ball.z) < GOAL_HALF_WIDTH - BALL_RADIUS * 0.35;
-  const underCrossbar = ball.y < GOAL_HEIGHT - BALL_RADIUS * 0.2;
-
-  if (ball.x > HALF_LENGTH + BALL_RADIUS * 0.6 && inGoalMouthZ && underCrossbar) {
-    result.scoredBy = 'home'; // Home attacks +X
-    // Clamp inside net
-    ball.x = Math.min(ball.x, HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS);
-    ball.vx *= 0.35;
-    ball.vz *= 0.35;
-    return result;
-  }
-  if (ball.x < -(HALF_LENGTH + BALL_RADIUS * 0.6) && inGoalMouthZ && underCrossbar) {
-    result.scoredBy = 'away'; // Away attacks -X
-    ball.x = Math.max(ball.x, -(HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS));
-    ball.vx *= 0.35;
-    ball.vz *= 0.35;
-    return result;
-  }
-
-  // Out-of-bounds checks
-  if (allowOutOfBounds) {
-    if (Math.abs(ball.z) > HALF_WIDTH + BALL_RADIUS * 1.4) {
-      result.outOfBounds = {
-        kind: 'touchline',
-        x: Math.max(-HALF_LENGTH + 1, Math.min(HALF_LENGTH - 1, ball.x)),
-        z: Math.sign(ball.z) * HALF_WIDTH,
-        side: ball.x >= 0 ? 'away' : 'home'
-      };
-      return result;
-    }
-    if (Math.abs(ball.x) > HALF_LENGTH + BALL_RADIUS * 1.4) {
-      result.outOfBounds = {
-        kind: 'goalline',
-        x: Math.sign(ball.x) * HALF_LENGTH,
-        z: ball.z,
-        side: ball.x > 0 ? 'away' : 'home' // defending end
-      };
-      return result;
-    }
-  } else {
-    // Keep inside stadium bounds during celebrations/free play
-    ball.x = Math.max(-(HALF_LENGTH + GOAL_DEPTH), Math.min(HALF_LENGTH + GOAL_DEPTH, ball.x));
-    ball.z = Math.max(-(HALF_WIDTH + 3), Math.min(HALF_WIDTH + 3, ball.z));
   }
 
   return result;

@@ -115,6 +115,27 @@ export class AIController {
   }
 
   /**
+   * Immediately launches a committed Penalty Kick dive (never frozen or backwards!).
+   */
+  triggerPenaltyDive(gk: PlayerSim, shotTargetZ: number): void {
+    const st = this.gkState[gk.team];
+    const isRaya = gk.data.traits?.includes('RAYA_OVERCLOCK') ?? false;
+    const dirToPitch = gk.team === 'home' ? 1 : -1;
+
+    // Realistic PK guess: Raya guesses right 62% of the time, normal GK 45%
+    const correctGuessProb = isRaya ? 0.62 : 0.45;
+    const shotSide = Math.abs(shotTargetZ) < 0.45 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(shotTargetZ);
+    const diveDir = Math.random() < correctGuessProb ? shotSide : -shotSide;
+
+    st.diveTotalDur = 0.92;
+    gk.diveTimer = st.diveTotalDur;
+    gk.diveDir = diveDir;
+    st.diveVelZ = diveDir * (isRaya ? 12.8 : 9.8);
+    st.diving = true;
+    gk.facing = dirToPitch === 1 ? 0 : Math.PI;
+  }
+
+  /**
    * Updates goalkeeper movement & diving saves (including David Raya 10ms overclock!).
    * Returns save event info if GK intercepts/parries a shot!
    */
@@ -175,17 +196,17 @@ export class AIController {
     const desiredX = ownGoalX + dirToPitch * Math.min(4.6, 1.65 + Math.max(0, (35 - distToGoal) * 0.075));
     let desiredZ = Math.max(-GOAL_HALF_WIDTH + 0.5, Math.min(GOAL_HALF_WIDTH - 0.5, ball.z * 0.44));
 
-    // Predict incoming shot intercept & trigger athletic dive!
-    if (phase === 'playing' && ball.ownerId === null && movingTowardGoal && distToGoal < 44) {
-      const timeToLine = (desiredX - ball.x) / ball.vx;
+    // Predict incoming shot intercept at ACTUAL GK plane (`gk.x`, never overshot `desiredX`!)
+    if (phase === 'playing' && ball.ownerId === null && movingTowardGoal && distToGoal < 48) {
+      const timeToLine = (gk.x - ball.x) / ball.vx;
       if (timeToLine > 0 && timeToLine < 2.2) {
         const predictedZ = ball.z + ball.vz * timeToLine;
         const predictedY = Math.max(0.25, ball.y + ball.vy * timeToLine - 0.5 * GRAVITY * timeToLine * timeToLine);
 
-        // New shot detected -> start reaction delay (Raya = 10ms, Normal = 120ms for snappy dives!)
+        // New shot detected -> start reaction delay (Raya = 10ms, Normal = 90ms for snappy dives!)
         if (ball.lastTouchTime > st.lastShotTimestamp + 0.05) {
           st.lastShotTimestamp = ball.lastTouchTime;
-          st.reactionTimer = isRaya ? RAYA_REACTION_SEC : Math.min(NORMAL_GK_REACTION_SEC, 0.11);
+          st.reactionTimer = isRaya ? RAYA_REACTION_SEC : Math.min(NORMAL_GK_REACTION_SEC, 0.09);
           st.diving = false;
         }
 
@@ -195,7 +216,7 @@ export class AIController {
           // Raya counter-play: only wobbles save angle slightly on Q+A cross/wrong-foot!
           const wobble = isRaya
             ? (ball.lastKickWasQA || st.wrongFootTimer > 0 ? st.wrongFootOffset : 0)
-            : (Math.random() - 0.5) * 0.55;
+            : (Math.random() - 0.5) * 0.4;
 
           const clampedTargetZ = Math.max(
             -GOAL_HALF_WIDTH - 0.35,
@@ -205,12 +226,12 @@ export class AIController {
           st.targetZ = clampedTargetZ;
           st.targetY = predictedY;
 
-          // Launch visible full-stretch Superman dive on ANY corner / fast shot!
+          // Launch visible full-stretch Superman dive strictly toward the shot corner!
           const zGap = clampedTargetZ - gk.z;
           if (
             gk.diveTimer <= 0 &&
-            timeToLine < 0.88 &&
-            ballSpeed > 10.0 &&
+            timeToLine < 1.05 &&
+            ballSpeed > 11.0 &&
             (Math.abs(zGap) > 0.35 || ball.lastKickWasDeadball)
           ) {
             const diveDir = zGap === 0 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(zGap);
@@ -218,9 +239,8 @@ export class AIController {
             st.diveTotalDur = 0.90;
             gk.diveTimer = st.diveTotalDur;
             gk.diveDir = diveDir;
-            // Sideways burst speed scaled to gap + GK reflex (Raya flies even faster!)
-            const baseBurst = isRaya ? 13.8 : 9.8;
-            st.diveVelZ = diveDir * Math.min(isRaya ? 15.2 : 11.4, Math.max(6.2, Math.abs(zGap) * 4.4, baseBurst * reflexBoost));
+            const baseBurst = isRaya ? 14.5 : 10.6;
+            st.diveVelZ = diveDir * Math.min(isRaya ? 16.0 : 12.2, Math.max(6.8, Math.abs(zGap) * 4.5, baseBurst * reflexBoost));
             st.diving = true;
             gk.facing = dirToPitch === 1 ? 0 : Math.PI;
           }

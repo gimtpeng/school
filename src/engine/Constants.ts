@@ -19,11 +19,11 @@ export const PENALTY_SPOT_DIST = 11.0;
 export const CENTER_CIRCLE_RADIUS = 9.15;
 
 export const BALL_RADIUS = 0.24; // slightly stylized for crisp low-poly readability
-export const GRAVITY = 15.8;     // crisp punchy trajectory for thunderbolt corner shots
-export const BALL_BOUNCE = 0.58;
-export const BALL_GROUND_FRICTION = 0.990;
-export const BALL_RAIN_FRICTION = 0.982; // Rain increases ball rolling resistance!
-export const BALL_AIR_DRAG = 0.9988;
+export const GRAVITY = 14.4;     // crisp flat-laser trajectory for cannonball rockets
+export const BALL_BOUNCE = 0.60;
+export const BALL_GROUND_FRICTION = 0.991;
+export const BALL_RAIN_FRICTION = 0.983; // Rain increases ball rolling resistance!
+export const BALL_AIR_DRAG = 0.9994;
 
 export const PLAYER_RADIUS = 0.45;
 export const PLAYER_HEIGHT = 1.82;

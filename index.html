@@ -103,16 +103,20 @@
           </div>
         </div>
 
-        <!-- Penalty Kick Quick Aim & Shoot Bar (Keyboard ◀▶▲▼ + D OR 1-Click Corner) -->
+        <!-- Penalty Kick Interactive 2D Goal Aim Pad + Quick Corners + Shoot -->
         <div id="pk-bar" class="setpiece-bar hidden">
-          <div class="setpiece-title">🎯 페널티킥 조준 (◀▶ 좌우 · ▲▼ 높이 · D 강슛)</div>
-          <div class="setpiece-btns" style="flex-wrap:wrap;justify-content:center">
-            <button class="sp-btn" data-pk-x="-0.85" data-pk-y="1.95">↖ 좌상단</button>
-            <button class="sp-btn" data-pk-x="-0.85" data-pk-y="0.55">↙ 좌하단</button>
-            <button class="sp-btn" data-pk-x="0" data-pk-y="1.65">⬆ 정면상단</button>
-            <button class="sp-btn" data-pk-x="0.85" data-pk-y="0.55">↘ 우하단</button>
-            <button class="sp-btn" data-pk-x="0.85" data-pk-y="1.95">↗ 우상단</button>
-            <button class="sp-btn" id="btn-pk-fire" style="background:#ef4444;border-color:#fca5a5;color:#fff">⚡ 슛!</button>
+          <div class="setpiece-title">🎯 페널티킥 방향 조준 — 아래 골대를 클릭/드래그하거나 ◀▶▲▼ 이동 후 [D] 강슛!</div>
+          <div id="pk-goal-pad" class="pk-goal-pad" title="골대 안 원하는 위치를 클릭/드래그해 조준하세요">
+            <div class="pk-goal-grid"></div>
+            <div id="pk-pad-dot" class="pk-pad-dot"></div>
+          </div>
+          <div class="setpiece-btns" style="flex-wrap:wrap;justify-content:center;margin-top:8px">
+            <button class="sp-btn" data-pk-x="-0.9" data-pk-y="2.05">↖ 좌상단</button>
+            <button class="sp-btn" data-pk-x="-0.9" data-pk-y="0.5">↙ 좌하단</button>
+            <button class="sp-btn" data-pk-x="0" data-pk-y="1.7">⬆ 정면상단</button>
+            <button class="sp-btn" data-pk-x="0.9" data-pk-y="0.5">↘ 우하단</button>
+            <button class="sp-btn" data-pk-x="0.9" data-pk-y="2.05">↗ 우상단</button>
+            <button class="sp-btn" id="btn-pk-fire" style="background:#ef4444;border-color:#fca5a5;color:#fff">⚡ 대포알 슛!</button>
           </div>
         </div>
 
