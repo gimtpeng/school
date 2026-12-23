@@ -562,11 +562,11 @@ export class MatchEngine {
       else this.activeAwayId = kicker.id;
     }
 
-    // Place lay-off teammate nearby (essential for Indirect Free Kick!)
+    // Place lay-off teammate slightly behind & off to the side so they NEVER block a direct free-kick shot!
     const layoff = candidates[1];
     if (layoff) {
-      layoff.x = this.setPieceSpot.x - dir * 0.4;
-      layoff.z = this.setPieceSpot.z + (this.setPieceSpot.z >= 0 ? -3.4 : 3.4);
+      layoff.x = this.setPieceSpot.x - dir * 2.4;
+      layoff.z = this.setPieceSpot.z + (this.setPieceSpot.z >= 0 ? -3.8 : 3.8);
     }
 
     // Line up 4-man defensive wall 9.15m between ball & goal!
@@ -1833,11 +1833,25 @@ export class MatchEngine {
         this.ball.vz = p.vz;
         this.ball.vy = 0;
       } else if (this.ball.ownerId === null && !this.kickLockout.has(p.id)) {
-        // Attempt ball control / interception
-        const dist = Math.hypot(this.ball.x - p.x, this.ball.z - p.z);
-        if (dist < PLAYER_RADIUS + BALL_RADIUS + 0.34 && this.ball.y < 1.35) {
-          this.handleBallReceived(p);
-          if (this.phase !== 'playing') return;
+        // Never allow field players to magnetically glue/catch live Free-Kick / PK shots or blazing cannonball shots!
+        const ballSpdXZ = Math.hypot(this.ball.vx, this.ball.vz);
+        const isLiveDeadballShot =
+          this.ball.lastKickWasDeadball &&
+          !this.ball.lastKickIntentionalPass &&
+          this.elapsed - this.ball.lastTouchTime < 1.35 &&
+          ballSpdXZ > 14;
+        const isLiveRocketShot =
+          !this.ball.lastKickIntentionalPass &&
+          ballSpdXZ > 24 &&
+          this.elapsed - this.ball.lastTouchTime < 1.1;
+
+        if (!isLiveDeadballShot && !isLiveRocketShot) {
+          // Attempt ball control / interception
+          const dist = Math.hypot(this.ball.x - p.x, this.ball.z - p.z);
+          if (dist < PLAYER_RADIUS + BALL_RADIUS + 0.34 && this.ball.y < 1.35) {
+            this.handleBallReceived(p);
+            if (this.phase !== 'playing') return;
+          }
         }
       }
     }
@@ -2081,9 +2095,9 @@ export class MatchEngine {
     const oppGk = this.players.find((p) => p.team !== kicker.team && p.slotIndex === 0);
     let aimCornerZ: number;
     if (Math.abs(effectiveAimZ) > 0.12) {
-      // Explicit Up/Down corner aim -> sharp inside-the-post placement!
+      // Explicit Up/Down corner aim -> sharp inside-the-post placement (safely inside post so it never rebounds out!)
       const strength = Math.min(1, Math.abs(effectiveAimZ) * 1.35);
-      aimCornerZ = Math.sign(effectiveAimZ) * (GOAL_HALF_WIDTH - 0.26) * Math.max(0.76, strength);
+      aimCornerZ = Math.sign(effectiveAimZ) * (GOAL_HALF_WIDTH - 0.50) * Math.max(0.76, strength);
     } else {
       // Smart open-corner finishing opposite GK position (never shoots straight into GK's chest!)
       const openSide = oppGk
@@ -2098,10 +2112,10 @@ export class MatchEngine {
           ? -1
           : 1;
       const precision = Math.min(0.95, 0.72 + (kicker.data.shooting / 100) * 0.22);
-      aimCornerZ = openSide * (GOAL_HALF_WIDTH - 0.34) * precision;
+      aimCornerZ = openSide * (GOAL_HALF_WIDTH - 0.55) * precision;
     }
 
-    aimCornerZ = Math.max(-GOAL_HALF_WIDTH + 0.26, Math.min(GOAL_HALF_WIDTH - 0.26, aimCornerZ));
+    aimCornerZ = Math.max(-GOAL_HALF_WIDTH + 0.48, Math.min(GOAL_HALF_WIDTH - 0.48, aimCornerZ));
 
     const dx = goalX - this.ball.x;
     const dz = aimCornerZ - this.ball.z;
@@ -2117,7 +2131,7 @@ export class MatchEngine {
     const shootAttrBoost = (kicker.data.shooting - 75) * 0.28;
     const speed = 64.0 + power * 36.0 + shootAttrBoost;
     const flightT = Math.min(0.75, dist / speed);
-    const targetH = Math.min(GOAL_HEIGHT - 0.18, 0.38 + power * 1.92);
+    const targetH = Math.min(GOAL_HEIGHT - 0.34, 0.38 + power * 1.72);
     const ballisticVy = (targetH - BALL_RADIUS + 0.5 * GRAVITY * flightT * flightT) / Math.max(0.08, flightT);
     const vy = Math.min(12.0, Math.max(1.0, ballisticVy + (kicker.overpace ? Math.random() * 0.9 : 0)));
 

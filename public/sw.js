@@ -1,4 +1,4 @@
-const CACHE_NAME = 'soccer-3d-11v11-v24';
+const CACHE_NAME = 'soccer-3d-11v11-v25';
 const CORE_ASSETS = [
   './',
   './index.html',

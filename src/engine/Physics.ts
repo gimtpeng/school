@@ -131,24 +131,56 @@ export function stepBallPhysics(
       ball.vz *= airDrag;
     }
 
-    // Woodwork (Goal Posts & Crossbar) swept-safe collision
-    if (ball.woodworkHitCooldown <= 0) {
+    // 1. Check Goal Line FIRST when ball is cleanly inside the goal frame (never bounces out!)
+    const inGoalMouthZ = Math.abs(ball.z) < GOAL_HALF_WIDTH - 0.14;
+    const underCrossbar = ball.y < GOAL_HEIGHT - 0.10;
+
+    if (allowOutOfBounds && ball.x > HALF_LENGTH + BALL_RADIUS * 0.35 && inGoalMouthZ && underCrossbar) {
+      result.scoredBy = 'home'; // Home attacks +X
+      ball.x = Math.min(ball.x, HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS - 0.15);
+      ball.vx = Math.min(ball.vx * 0.18, 2.2);
+      ball.vz *= 0.18;
+      ball.vy = Math.min(ball.vy * 0.25, 0.5);
+      return result;
+    }
+    if (allowOutOfBounds && ball.x < -(HALF_LENGTH + BALL_RADIUS * 0.35) && inGoalMouthZ && underCrossbar) {
+      result.scoredBy = 'away'; // Away attacks -X
+      ball.x = Math.max(ball.x, -(HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS - 0.15));
+      ball.vx = Math.max(ball.vx * 0.18, -2.2);
+      ball.vz *= 0.18;
+      ball.vy = Math.min(ball.vy * 0.25, 0.5);
+      return result;
+    }
+
+    // During goal celebration (allowOutOfBounds = false), keep scored ball softly trapped inside the goal net!
+    if (!allowOutOfBounds && Math.abs(ball.x) > HALF_LENGTH - 0.1 && Math.abs(ball.z) < GOAL_HALF_WIDTH) {
+      const sign = Math.sign(ball.x);
+      ball.x = sign * Math.max(HALF_LENGTH + 0.5, Math.min(HALF_LENGTH + GOAL_DEPTH - 0.35, Math.abs(ball.x)));
+      ball.z = Math.max(-(GOAL_HALF_WIDTH - 0.35), Math.min(GOAL_HALF_WIDTH - 0.35, ball.z));
+      ball.vx *= 0.72;
+      ball.vz *= 0.72;
+      continue;
+    }
+
+    // 2. Woodwork (Goal Posts & Crossbar) — tight realistic hitbox (only OUTER frame rebounds out;
+    // inner-edge grazes deflect INTO the goal instead of bouncing back out onto the pitch!)
+    if (allowOutOfBounds && ball.woodworkHitCooldown <= 0) {
       for (const sign of [-1, 1]) {
         const gx = sign * HALF_LENGTH;
         const crossedPlane = (prevX - gx) * (ball.x - gx) <= 0;
-        if (!crossedPlane && Math.abs(ball.x - gx) > 1.2) continue;
+        if (!crossedPlane && Math.abs(ball.x - gx) > 0.7) continue;
 
-        const hitDist = BALL_RADIUS + POST_RADIUS + 0.06;
+        const hitDist = POST_RADIUS + 0.08; // Crisp 0.17m frame hitbox (no giant invisible wall!)
         const incomingSide = prevX < gx ? -1 : 1;
 
-        // Left & Right vertical posts
+        // Left & Right vertical posts (only outer graze rebounds; inside post goes in!)
         for (const pz of [-GOAL_HALF_WIDTH, GOAL_HALF_WIDTH]) {
-          if (ball.y <= GOAL_HEIGHT + BALL_RADIUS) {
+          if (ball.y <= GOAL_HEIGHT + 0.12) {
             const dx = ball.x - gx;
             const dz = ball.z - pz;
             const d = Math.hypot(dx, dz);
             const sweptHit = crossedPlane && Math.abs(ball.z - pz) < hitDist;
-            if (d < hitDist || sweptHit) {
+            if ((d < hitDist || sweptHit) && Math.abs(ball.z) >= GOAL_HALF_WIDTH - 0.14) {
               const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
               const nz = sweptHit ? Math.sign(ball.z - pz || 1) * 0.35 : (d > 0.0001 ? dz / d : 0);
               const nLen = Math.hypot(nx, nz) || 1;
@@ -159,9 +191,9 @@ export function stepBallPhysics(
               const dot = ball.vx * unx + ball.vz * unz;
               if (dot < 0 || sweptHit) {
                 const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
-                ball.vx = (ball.vx - 2 * effDot * unx) * 0.65;
-                ball.vz = (ball.vz - 2 * effDot * unz) * 0.65;
-                ball.vy = Math.max(ball.vy, 2.2);
+                ball.vx = (ball.vx - 2 * effDot * unx) * 0.55;
+                ball.vz = (ball.vz - 2 * effDot * unz) * 0.55;
+                ball.vy = Math.max(ball.vy, 1.8);
                 ball.woodworkHitCooldown = 0.35;
                 ball.secondBallBoostTimer = 2.6;
                 result.woodworkHitBy = sign === 1 ? 'home' : 'away';
@@ -170,15 +202,15 @@ export function stepBallPhysics(
           }
         }
 
-        // Horizontal crossbar
-        if (Math.abs(ball.z) <= GOAL_HALF_WIDTH + BALL_RADIUS) {
+        // Horizontal crossbar (only top/outer crossbar rebounds; underside goes in!)
+        if (Math.abs(ball.z) <= GOAL_HALF_WIDTH + 0.12) {
           const dx = ball.x - gx;
           const dy = ball.y - GOAL_HEIGHT;
           const d = Math.hypot(dx, dy);
           const sweptHit = crossedPlane && Math.abs(dy) < hitDist;
-          if (d < hitDist || sweptHit) {
+          if ((d < hitDist || sweptHit) && ball.y >= GOAL_HEIGHT - 0.10) {
             const nx = sweptHit ? incomingSide : (d > 0.0001 ? dx / d : incomingSide);
-            const ny = sweptHit ? (dy >= 0 ? 0.45 : -0.35) : (d > 0.0001 ? dy / d : 0.4);
+            const ny = sweptHit ? 0.55 : (d > 0.0001 ? dy / d : 0.45);
             const nLen = Math.hypot(nx, ny) || 1;
             const unx = nx / nLen;
             const uny = ny / nLen;
@@ -187,8 +219,8 @@ export function stepBallPhysics(
             const dot = ball.vx * unx + ball.vy * uny;
             if (dot < 0 || sweptHit) {
               const effDot = Math.min(dot, -Math.abs(ball.vx) * 0.7);
-              ball.vx = (ball.vx - 2 * effDot * unx) * 0.68;
-              ball.vy = (ball.vy - 2 * effDot * uny) * 0.68;
+              ball.vx = (ball.vx - 2 * effDot * unx) * 0.58;
+              ball.vy = (ball.vy - 2 * effDot * uny) * 0.58;
               ball.woodworkHitCooldown = 0.35;
               ball.secondBallBoostTimer = 2.6;
               result.woodworkHitBy = sign === 1 ? 'home' : 'away';
@@ -196,25 +228,6 @@ export function stepBallPhysics(
           }
         }
       }
-    }
-
-    // Goal line detection
-    const inGoalMouthZ = Math.abs(ball.z) < GOAL_HALF_WIDTH - BALL_RADIUS * 0.32;
-    const underCrossbar = ball.y < GOAL_HEIGHT - BALL_RADIUS * 0.15;
-
-    if (ball.x > HALF_LENGTH + BALL_RADIUS * 0.5 && inGoalMouthZ && underCrossbar) {
-      result.scoredBy = 'home'; // Home attacks +X
-      ball.x = Math.min(ball.x, HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS);
-      ball.vx *= 0.25;
-      ball.vz *= 0.25;
-      return result;
-    }
-    if (ball.x < -(HALF_LENGTH + BALL_RADIUS * 0.5) && inGoalMouthZ && underCrossbar) {
-      result.scoredBy = 'away'; // Away attacks -X
-      ball.x = Math.max(ball.x, -(HALF_LENGTH + GOAL_DEPTH - BALL_RADIUS));
-      ball.vx *= 0.25;
-      ball.vz *= 0.25;
-      return result;
     }
 
     // Out-of-bounds checks
